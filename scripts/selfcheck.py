@@ -135,6 +135,9 @@ def start_script_probes(pool: ThreadPoolExecutor, px: Json) -> dict[str, Any]:
         "colo": pool.submit(nc.cloudflare_colo, px["api"]) if proxied else None,
         "dns_os": pool.submit(nc.dns_os_resolver, px["api"]),
         "ipv6_direct": pool.submit(nc.direct_ipv6),
+        # UDP：经代理端口发一次（看节点转不转发 UDP），再直接发一次（开着虚拟网卡时看 Clash 把它送去哪）
+        "udp_proxy": pool.submit(nc.stun_via_proxy, px["api"]) if proxied else None,
+        "udp_direct": pool.submit(nc.stun_direct),
         "domestic_dns": pool.submit(ec.domestic_dns_probe),
     }
 
@@ -226,6 +229,7 @@ def build_report(px: Json, futures: dict[str, Any], browser: Optional[Json],
         "colo": value("colo"),
         "dns": {"os": value("dns_os"), "browser": None},
         "ipv6": {"direct": value("ipv6_direct"), "browser": (browser or {}).get("ipv6")},
+        "udp": {"proxy": value("udp_proxy"), "direct": value("udp_direct")},
         "clock": browser_clock(browser) if browser else local_clock(),
         "secure_dns": ec.browser_secure_dns(),
         "domestic_dns": value("domestic_dns"),
@@ -278,8 +282,12 @@ def save_report(report: Json, path: Path, full: bool) -> None:
     if mine and not full:
         report["paths"]["direct"]["echo"].pop("raw", None)
     text = json.dumps(report, ensure_ascii=False, indent=2)
-    if mine and not full:
-        text = text.replace(mine, fd.mask_ip(mine))
+    # 开着 TUN 时 real_ip 认不出真实 IP，但 UDP 漏出去时 STUN 看到的就是它
+    exit_addr = fd.exit_ip(report)
+    leaked = {(report.get("udp") or {}).get(k, {}).get("ip") for k in ("proxy", "direct")}
+    hidden = {ip for ip in leaked | {mine} if ip and ip != exit_addr}
+    for ip in hidden if not full else ():
+        text = text.replace(ip, fd.mask_ip(ip))
     handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(handle, "w", encoding="utf-8") as fh:
         fh.write(text)

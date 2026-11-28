@@ -1,11 +1,12 @@
 """Clash Verge：读开关状态；改开关、DNS 覆写和前置规则，再重启 Clash 让它生效。
 
-只用标准库。会改四个文件：verge.yaml、config.yaml（开关）、dns_config.yaml（DNS 覆写）、
-当前订阅的规则文件（前置规则，见 clash_rules.py），改之前都会备份。verge.yaml 和 config.yaml
+只用标准库。会改五个文件：verge.yaml、config.yaml（开关）、dns_config.yaml（DNS 覆写）、
+当前订阅的规则文件（拦 QUIC 和前置规则，见 clash_rules.py）、当前订阅的脚本文件（给节点打开 UDP 转发，
+见 clash_udp.py），改之前都会备份。verge.yaml 和 config.yaml
 是 Clash 运行时自己会改写的，所以先停掉 Clash 再改，改完重新启动它（见 clash_app.py）。
 订阅和节点不碰。不输出订阅链接和 secret。
 
-    python clash_verge.py status [--json]                  # 开关、端口、节点数、DNS 和规则是否写入并生效
+    python clash_verge.py status [--json]                  # 开关、端口、节点数、DNS、规则、UDP 是否写入并生效
     python clash_verge.py apply --browser chrome [edge] [--dry-run]
         # 改开关、写 DNS 覆写和前置规则（使用 Claude 网页版的浏览器和 Claude 程序全走节点、国内直连），重启 Clash
         # 默认浏览器和使用 Claude 网页版的浏览器不是同一个、两个都设好时，两个都写上
@@ -28,10 +29,13 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 import clash_app
+import clash_udp
 from clash_groups import Route, claude_route
-from clash_rules import (BROWSERS, PREPEND_RULES, PROCESS_PREFIX, TOP_LEVEL, add_prepend_rules,  # noqa: F401
-                         has_prepend_rules, in_order, match_target, merge_prepend, prepend_entries,
-                         process_rules, runtime_process_first, unquote)
+from clash_rules import (BROWSERS, PREPEND_RULES, PROCESS_PREFIX, QUIC_RULE, TOP_LEVEL,  # noqa: F401
+                         add_prepend_rules, has_prepend_rules, has_quic_block, in_order, match_target,
+                         merge_prepend, prepend_entries, process_rules, runtime_process_first, runtime_rules,
+                         unquote)
+from clash_udp import has_udp_script, plan_script, runtime_udp
 
 APP_ID = "io.github.clash-verge-rev.clash-verge-rev"
 BACKUP_TAG = "before-claude-antiban"
@@ -130,7 +134,7 @@ def read_top_level(text: str) -> dict[str, str]:
 
 
 def _profile_items(text: str) -> dict[str, dict[str, str]]:
-    """profiles.yaml 的 items：uid -> {type, file, rules}。"""
+    """profiles.yaml 的 items：uid -> {type, file, rules, script}。"""
     items: dict[str, dict[str, str]] = {}
     current: dict[str, str] | None = None
     for line in text.splitlines():
@@ -141,27 +145,41 @@ def _profile_items(text: str) -> dict[str, dict[str, str]]:
             continue
         if current is None:
             continue
-        field = re.match(r"^  (type|file):\s*(\S+)", line) or re.match(r"^    (rules):\s*(\S+)", line)
+        field = re.match(r"^  (type|file):\s*(\S+)", line) or re.match(r"^    (rules|script):\s*(\S+)", line)
         if field:
             current[field.group(1)] = unquote(field.group(2))
     return items
 
 
-def current_profile_files(app: Path) -> tuple[Path | None, Path | None]:
-    """当前订阅的配置文件和它的规则文件；没有就返回 None。"""
+def _current_profile(app: Path) -> tuple[dict[str, str] | None, dict[str, dict[str, str]]]:
     text = _read(app / "profiles.yaml")
     if not text:
-        return None, None
-    current = read_top_level(text).get("current")
+        return None, {}
     items = _profile_items(text)
-    profile = items.get(current or "")
+    return items.get(read_top_level(text).get("current") or ""), items
+
+
+def _option_file(app: Path, profile: dict[str, str], items: dict[str, dict[str, str]], key: str,
+                 suffix: str) -> Path | None:
+    """当前订阅的某个增强（rules、script）对应的文件。"""
+    uid = profile.get(key)
+    name = items.get(uid or "", {}).get("file") or (f"{uid}{suffix}" if uid else None)
+    return app / "profiles" / name if name else None
+
+
+def current_profile_files(app: Path) -> tuple[Path | None, Path | None]:
+    """当前订阅的配置文件和它的规则文件；没有就返回 None。"""
+    profile, items = _current_profile(app)
     if not profile:
         return None, None
     sub = app / "profiles" / profile["file"] if profile.get("file") else None
-    rules_uid = profile.get("rules")
-    rules_item = items.get(rules_uid or "", {})
-    rules_name = rules_item.get("file") or (f"{rules_uid}.yaml" if rules_uid else None)
-    return sub, (app / "profiles" / rules_name if rules_name else None)
+    return sub, _option_file(app, profile, items, "rules", ".yaml")
+
+
+def current_script_file(app: Path) -> Path | None:
+    """当前订阅自己的脚本文件（不是全局脚本）；没有返回 None。"""
+    profile, items = _current_profile(app)
+    return _option_file(app, profile, items, "script", ".js") if profile else None
 
 
 def count_proxies(text: str) -> int | None:
@@ -245,6 +263,16 @@ def os_checks(os_state: Mapping[str, bool | None]) -> list[Check]:
             for key, value in os_state.items() if value is not None and key in labels]
 
 
+def udp_check(runtime: str | None) -> Check | None:
+    """Clash 实际加载的节点有没有都打开 UDP 转发。没打开的节点，Clash 会把 UDP 改成直连。"""
+    counts = runtime_udp(runtime or "")
+    if counts is None:
+        return None
+    on, total = counts
+    return Check("udp", "节点的 UDP 转发", f"{total} 个节点里 {on} 个打开了", "全部打开", on == total,
+                 "没打开的节点，Clash 会把 UDP 改成直连，开着虚拟网卡时 QUIC、WebRTC 会带着真实 IP 出去：运行 apply")
+
+
 def dns_template_applied(text: str | None) -> bool:
     return bool(text) and all(marker in text for marker in DNS_MARKERS)
 
@@ -252,7 +280,9 @@ def dns_template_applied(text: str | None) -> bool:
 def runtime_state(app: Path) -> dict[str, bool]:
     """Clash 实际加载的配置（clash-verge.yaml）里有没有这几处改动。"""
     text = _read(app / "clash-verge.yaml") or ""
-    return {"dns": "#RULES" in text, "rules": PREPEND_RULES[0] in text, "process_first": runtime_process_first(text)}
+    udp = runtime_udp(text)
+    return {"dns": "#RULES" in text, "rules": PREPEND_RULES[0] in text, "process_first": runtime_process_first(text),
+            "quic": QUIC_RULE in runtime_rules(text), "udp": udp is None or udp[0] == udp[1]}
 
 
 def _port(verge: Mapping[str, str], clash: Mapping[str, str]) -> int:
@@ -288,7 +318,8 @@ def status(app: Path, os_state: Mapping[str, object] | None = None) -> dict:
     route = _route(app, files["config.yaml"], match_group)
     port = _port(files["verge.yaml"], files["config.yaml"])
     extra = [c for c in (mode_check(files["config.yaml"], proxies, route),
-                         port_check(port, os_state.get("port_listeners"))) if c]
+                         port_check(port, os_state.get("port_listeners")),
+                         udp_check(_read(app / "clash-verge.yaml"))) if c]
     checks = switch_checks(files) + extra + os_checks(os_state)
     rules_text = _read(rules)
     return {
@@ -301,6 +332,8 @@ def status(app: Path, os_state: Mapping[str, object] | None = None) -> dict:
         "match_group": match_group,
         "dns_template": dns_template_applied(_read(app / "dns_config.yaml")),
         "prepend_rules": has_prepend_rules(rules_text),
+        "quic_block": has_quic_block(rules_text),
+        "udp_script": has_udp_script(_read(current_script_file(app))),
         "process_rules": [e for e in _entries(rules_text) if e.startswith(PROCESS_PREFIX)],
         "runtime": runtime_state(app),
     }
@@ -345,11 +378,20 @@ def _switch_changes(app: Path) -> list[tuple[Path, str, str]]:
 def _desired_rules(sub_text: str, browsers: list[str], platform: str) -> tuple[list[str], list[str]]:
     group, notes = match_target(sub_text), []
     if not group or group.upper() == "DIRECT":
-        notes.append("订阅里没找到兜底规则 MATCH 走的代理组，进程规则没写，只写国内直连两条；请看一下订阅的规则")
-        return list(PREPEND_RULES), notes
+        notes.append("订阅里没找到兜底规则 MATCH 走的代理组，进程规则没写，只写拦 QUIC 和国内直连；请看一下订阅的规则")
+        return [QUIC_RULE, *PREPEND_RULES], notes
     if not browsers:
         notes.append("没指定 --browser：只给 Claude 程序写了进程规则，使用 Claude 网页版的浏览器的还没写")
-    return process_rules(browsers, group, platform) + list(PREPEND_RULES), notes
+    return [QUIC_RULE, *process_rules(browsers, group, platform), *PREPEND_RULES], notes
+
+
+def _script_change(app: Path) -> tuple[list[tuple[Path, str, str]], list[str]]:
+    script = current_script_file(app)
+    if script is None:
+        return [], ["当前订阅没有自己的脚本（还没导入订阅，或 Clash Verge 版本太旧），节点的 UDP 转发没打开；"
+                    f"请让用户在订阅上右键「编辑脚本」，在 return config 前加一行 {clash_udp.MANUAL_LINE}"]
+    content, note = plan_script(_read(script))
+    return ([(script, content, "节点 UDP 转发脚本")] if content else []), ([note] if note else [])
 
 
 def plan(app: Path, browsers: list[str] | None = None,
@@ -361,6 +403,8 @@ def plan(app: Path, browsers: list[str] | None = None,
         notes.append("DNS 覆写已经是推荐配置")
     else:
         changes.append((dns_path, DNS_TEMPLATE, " DNS 覆写"))
+    script_changes, script_notes = _script_change(app)
+    changes, notes = changes + script_changes, notes + script_notes
     sub, rules = current_profile_files(app)
     if rules is None:
         notes.append("没找到当前订阅的规则文件（还没导入订阅，或用的是本地配置），前置规则没写；"
@@ -441,7 +485,8 @@ def restore(app: Path, dry_run: bool, controller: clash_app.ClashApp | None = No
             ready: ReadyCheck = clash_app.wait_ready,
             exe_finder: Callable[[str | None], str | None] = clash_app.find_exe) -> list[str]:
     _, rules = current_profile_files(app)
-    targets = [app / "dns_config.yaml", app / "verge.yaml", app / "config.yaml"] + ([rules] if rules else [])
+    script = current_script_file(app)
+    targets = [app / "dns_config.yaml", app / "verge.yaml", app / "config.yaml"] + [p for p in (rules, script) if p]
     plans = [(path, sorted(path.parent.glob(f"{path.name}.{BACKUP_TAG}-*.bak"))) for path in targets]
     if dry_run:
         return [f"[预演] 将用 {b[-1].name} 还原 {p.name}" if b else f"{p.name} 没有本脚本留下的备份" for p, b in plans]
@@ -471,6 +516,8 @@ def _print_status(report: dict) -> None:
     print(f"DNS 覆写内容：{'推荐配置' if report['dns_template'] else '还不是推荐配置 → 运行 apply'}")
     rules = report["rules_file"] or "（没找到当前订阅的规则文件）"
     print(f"国内直连前置规则（{rules}）：{'已写入' if report['prepend_rules'] else '未写入 → 运行 apply'}")
+    print(f"拦截 QUIC（UDP 443）的规则：{'已写入' if report['quic_block'] else '未写入 → 运行 apply'}")
+    print(f"给节点打开 UDP 转发的脚本：{'已写入' if report['udp_script'] else '未写入 → 运行 apply'}")
     process = "；".join(report["process_rules"]) or "未写入 → 运行 apply --browser <浏览器>"
     print(f"全走节点的进程规则（兜底代理组 {report['match_group'] or '未找到'}）：{process}")
     route = report["claude_route"]
@@ -483,12 +530,13 @@ def _print_status(report: dict) -> None:
 
 def _print_verify(result: dict) -> None:
     if result["ok"]:
-        print("[OK] Clash 已加载新的 DNS 覆写、进程规则和国内直连规则，进程规则排在前面")
+        print("[OK] Clash 已加载新的 DNS 覆写、拦 QUIC 的规则、进程规则和国内直连规则，进程规则排在前面，节点都打开了 UDP 转发")
         return
     if not result["dns_override_on"]:
         print("[X] 「DNS 覆写」开关没开 → 运行 apply")
     missing = [name for key, name in (("dns", "DNS 覆写"), ("rules", "国内直连规则"),
-                                      ("process_first", "排在国内直连前面的进程规则")) if not result[key]]
+                                      ("process_first", "排在国内直连前面的进程规则"),
+                                      ("quic", "拦截 QUIC 的规则"), ("udp", "节点的 UDP 转发")) if not result[key]]
     if missing:
         print(f"[X] Clash 实际加载的配置里还没有：{'、'.join(missing)} → 运行 apply")
 

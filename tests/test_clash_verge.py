@@ -56,7 +56,16 @@ items:
   option:
     update_interval: 1440
     merge: mMerge01
+    script: sScript01
     rules: rRules01
+"""
+
+SCRIPT_TEMPLATE = """\
+// Define main function (script entry)
+
+function main(config, profileName) {
+  return config;
+}
 """
 
 RULES_EMPTY = """\
@@ -102,7 +111,12 @@ dns:
   enable: true
   nameserver:
   - https://1.1.1.1/dns-query#RULES
+proxies:
+- name: VPS-1
+  type: vless
+  udp: true
 rules:
+- AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
 - PROCESS-NAME,claude.exe,PROXY
 - GEOSITE,cn,DIRECT
 - GEOIP,CN,DIRECT,no-resolve
@@ -113,7 +127,7 @@ rules:
 def make_app(tmp_path: Path, *, verge: str = VERGE_GOOD, config: str = CONFIG_GOOD,
              profiles: str | None = PROFILES, rules: str | None = RULES_EMPTY,
              sub: str | None = ONE_PROXY, runtime: str | None = None,
-             dns: str | None = None) -> Path:
+             dns: str | None = None, script: str | None = SCRIPT_TEMPLATE) -> Path:
     app = tmp_path / cv.APP_ID
     (app / "profiles").mkdir(parents=True)
     (app / "verge.yaml").write_text(verge, encoding="utf-8")
@@ -128,6 +142,8 @@ def make_app(tmp_path: Path, *, verge: str = VERGE_GOOD, config: str = CONFIG_GO
         (app / "clash-verge.yaml").write_text(runtime, encoding="utf-8")
     if dns is not None:
         (app / "dns_config.yaml").write_text(dns, encoding="utf-8")
+    if script is not None:
+        (app / "profiles" / "sScript01.js").write_text(script, encoding="utf-8")
     return app
 
 
@@ -228,7 +244,8 @@ def test_status_reports_pending_dns_and_rules(tmp_path: Path) -> None:
     report = cv.status(make_app(tmp_path))
     assert report["dns_template"] is False
     assert report["prepend_rules"] is False
-    assert report["runtime"] == {"dns": False, "rules": False, "process_first": False}
+    assert report["runtime"] == {"dns": False, "rules": False, "process_first": False, "quic": False, "udp": True}
+    assert report["quic_block"] is False and report["udp_script"] is False
 
 
 def test_status_never_leaks_subscription_url_or_secret(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -292,10 +309,11 @@ def test_apply_writes_dns_and_rules_with_backups(tmp_path: Path) -> None:
     assert dns == cv.DNS_TEMPLATE
     assert (app / "dns_config.yaml.before-claude-antiban-20260101-000000.bak").exists()
     rules = (app / "profiles" / "rRules01.yaml").read_text(encoding="utf-8")
-    assert cv.prepend_entries(rules) == ["PROCESS-NAME,claude.exe,PROXY", *cv.PREPEND_RULES]
+    assert cv.prepend_entries(rules) == [cv.QUIC_RULE, "PROCESS-NAME,claude.exe,PROXY", *cv.PREPEND_RULES]
     assert (app / "profiles" / "rRules01.yaml.before-claude-antiban-20260101-000000.bak").exists()
     report = cv.status(app)
-    assert report["dns_template"] and report["prepend_rules"]
+    assert report["dns_template"] and report["prepend_rules"] and report["quic_block"] and report["udp_script"]
+    assert (app / "profiles" / "sScript01.js.before-claude-antiban-20260101-000000.bak").exists()
 
 
 def test_apply_is_idempotent(tmp_path: Path) -> None:
@@ -338,6 +356,7 @@ def test_restore_puts_back_the_latest_backup(tmp_path: Path) -> None:
     cv.restore(app, dry_run=False)
     assert (app / "dns_config.yaml").read_text(encoding="utf-8") == original
     assert cv.prepend_entries((app / "profiles" / "rRules01.yaml").read_text(encoding="utf-8")) == []
+    assert (app / "profiles" / "sScript01.js").read_text(encoding="utf-8") == SCRIPT_TEMPLATE
 
 
 def test_main_apply_and_verify_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
@@ -443,15 +462,16 @@ def test_apply_with_browser_routes_it_and_claude_through_the_match_group(tmp_pat
     app = make_app(tmp_path, rules="prepend:\n- GEOSITE,cn,DIRECT\n- GEOIP,CN,DIRECT,no-resolve\nappend: []\n")
     cv.apply(app, dry_run=False, stamp="s", browsers=["chrome"], platform="win32")
     entries = cv.prepend_entries((app / "profiles" / "rRules01.yaml").read_text(encoding="utf-8"))
-    assert entries == ["PROCESS-NAME,chrome.exe,PROXY", "PROCESS-NAME,claude.exe,PROXY", *cv.PREPEND_RULES]
-    assert cv.status(app)["process_rules"] == entries[:2]
+    assert entries == [cv.QUIC_RULE, "PROCESS-NAME,chrome.exe,PROXY", "PROCESS-NAME,claude.exe,PROXY",
+                       *cv.PREPEND_RULES]
+    assert cv.status(app)["process_rules"] == entries[1:3]
 
 
 def test_apply_without_match_group_only_writes_china_rules(tmp_path: Path) -> None:
     app = make_app(tmp_path, sub=THREE_PROXIES)  # 这个订阅没有 MATCH 规则
     messages = cv.apply(app, dry_run=False, stamp="s", browsers=["chrome"], platform="win32")
     entries = cv.prepend_entries((app / "profiles" / "rRules01.yaml").read_text(encoding="utf-8"))
-    assert entries == list(cv.PREPEND_RULES)
+    assert entries == [cv.QUIC_RULE, *cv.PREPEND_RULES]
     assert any("MATCH" in m for m in messages)
 
 
@@ -465,3 +485,40 @@ def test_status_adds_what_windows_actually_has(tmp_path: Path) -> None:
     checks = checks_by_key(cv.status(app, os_state={"system_proxy": False, "autostart": True}))
     assert not checks["os_system_proxy"]["ok"] and checks["os_autostart"]["ok"]
     assert "os_system_proxy" not in checks_by_key(cv.status(app))
+
+
+# ---------------------------------------------------------------- QUIC and UDP
+
+def test_apply_writes_the_udp_script_over_the_template(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    cv.apply(app, dry_run=False, stamp="s")
+    script = (app / "profiles" / "sScript01.js").read_text(encoding="utf-8")
+    assert script == cv.clash_udp.UDP_SCRIPT and "p.udp = true" in script
+
+
+def test_apply_leaves_a_custom_script_alone_and_says_how(tmp_path: Path) -> None:
+    custom = "function main(config) {\n  config.rules.unshift('DOMAIN,a.com,DIRECT');\n  return config;\n}\n"
+    app = make_app(tmp_path, script=custom)
+    messages = cv.apply(app, dry_run=False, stamp="s")
+    assert (app / "profiles" / "sScript01.js").read_text(encoding="utf-8") == custom
+    assert any("编辑脚本" in m and "p.udp = true" in m for m in messages)
+
+
+def test_apply_without_a_profile_script_says_how(tmp_path: Path) -> None:
+    app = make_app(tmp_path, profiles=PROFILES.replace("    script: sScript01\n", ""))
+    messages = cv.apply(app, dry_run=False, stamp="s")
+    assert any("编辑脚本" in m for m in messages)
+
+
+def test_status_flags_nodes_without_udp(tmp_path: Path) -> None:
+    runtime = RUNTIME_DONE.replace("  udp: true\n", "")
+    checks = checks_by_key(cv.status(make_app(tmp_path, runtime=runtime)))
+    assert checks["udp"]["ok"] is False and "直连" in checks["udp"]["fix"]
+    assert cv.verify(make_app(tmp_path / "b", runtime=runtime))["ok"] is False
+    assert checks_by_key(cv.status(make_app(tmp_path / "c", runtime=RUNTIME_DONE)))["udp"]["ok"] is True
+
+
+def test_verify_needs_the_quic_rule(tmp_path: Path) -> None:
+    runtime = RUNTIME_DONE.replace("- AND,((NETWORK,UDP),(DST-PORT,443)),REJECT\n", "")
+    result = cv.verify(make_app(tmp_path, runtime=runtime))
+    assert result["ok"] is False and result["quic"] is False

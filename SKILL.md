@@ -27,7 +27,7 @@ Claude 能看到的只有两样东西：发往它服务器的连接，和浏览�
 ## 怎么跟用户说
 
 - 用大白话。DNS、IPv6、WebRTC、TUN 这些词非提不可时，顺带一句它对用户意味着什么，比如"WebRTC 会让网页绕过代理，直接拿到你的真实 IP"。
-- 检测结果里的 [X]，说的都是同一件事：用户的真实 IP 或真实网络环境会被 Claude 看到。WebRTC 漏 IP、电脑的 IPv6 开着、电脑或浏览器在用国内的 DNS、使用 Claude 网页版的浏览器开着安全 DNS、Claude 的入口没走代理、出口不止一个、默认浏览器没设好，**任何一项单独出现都可能导致封号**。用严肃的语气直接说出来，并且说清：修好之前不要登录 Claude。
+- 检测结果里的 [X]，说的都是同一件事：用户的真实 IP 或真实网络环境会被 Claude 看到。WebRTC 漏 IP、电脑的 IPv6 开着、UDP 不走节点、电脑或浏览器在用国内的 DNS、使用 Claude 网页版的浏览器开着安全 DNS、Claude 的入口没走代理、出口不止一个、默认浏览器没设好，**任何一项单独出现都可能导致封号**。用严肃的语气直接说出来，并且说清：修好之前不要登录 Claude。
 - 不要加冲淡问题的话，比如"不代表封号概率""不能据此认定泄漏""只是提醒""影响不大"。拿不准的地方，说还要测什么、怎么测，不要说成问题不大。
 - 汇报分三组：必须修的、建议改的、已经没问题的。每一项说清是什么问题、会怎样、谁来改、在第几步。
 - fuck-claude 分数讲成"网页能看出你是中国用户的程度"，分越高越容易被认出来。
@@ -100,7 +100,7 @@ Claude 能看到的只有两样东西：发往它服务器的连接，和浏览�
 | 1 | 摸底 | 你 | `python <skill>/scripts/setup/clash_verge.py status`、`python <skill>/scripts/browsers.py`；Windows 再跑 `<skill>/scripts/setup/windows-setup.ps1`（不带参数只看状态） | 知道用户做到哪了，「开工前先问清两件事」都问清了，默认浏览器的事也定了。使用 Claude 网页版的浏览器以后全走节点，国内网站要换另一个浏览器，这一点讲清楚 |
 | 2 | 基线检测 | 你；用户别关检测页 | `python <skill>/scripts/selfcheck.py --browser <使用 Claude 网页版的浏览器>`（两个浏览器都设的，加 `--also <另一个>`）。还没在用买的 IP 就加 `--no-claude` | 用大白话讲给用户：fuck-claude 现在多少分，命中了哪几项，每一项在后面第几步、由谁来改；中文字体那一项改不了，也要说明。记下报告 JSON 的路径，第 10 步要对比 |
 | 3 | 让代理跑起来 | 用户 | 交接 A，只交 status 里没做好的部分；先用他现有的订阅 | 用户回复做完 |
-| 4 | Clash 配置 | 你 | `clash_verge.py apply --browser <chrome/edge/firefox/brave，两个都设的写两个> --dry-run` 给用户看；同意后去掉 `--dry-run` 再跑：备份，改开关（系统代理开、TUN 关、开机自启、静默启动、IPv6 关、局域网关、DNS 覆写开），写 DNS 覆写和前置规则（使用 Claude 网页版的浏览器和 `claude.exe` 全走节点，排在国内直连前面），重启 Clash | `clash_verge.py status` 全 [OK]，包括「系统里实际的代理设置」「系统里登记的开机自启」「代理端口上的程序」；`verify` 为 [OK]（进程规则已加载，排在国内直连前面）。端口上还有别的程序的，按那一项的提示请用户退出或卸载它（多半是别的代理软件、加速器），不要自己换端口绕过去。「代理模式」那一项会写出 Claude 的流量最后落在哪个节点，落在自动选择的组或 DIRECT 上的，按提示请用户在 Clash 里改。模式不对的，请用户在 Clash 首页改；系统里没生效的，请用户在 Clash「设置」页手动打开那个开关（截图 `assets/clash-4-settings.png`，图里虚拟网卡开着，那是原教程的状态） |
+| 4 | Clash 配置 | 你 | `clash_verge.py apply --browser <chrome/edge/firefox/brave，两个都设的写两个> --dry-run` 给用户看；同意后去掉 `--dry-run` 再跑：备份，改开关（系统代理开、TUN 关、开机自启、静默启动、IPv6 关、局域网关、DNS 覆写开），写 DNS 覆写和前置规则（最前面拦掉 QUIC，即 UDP 443；使用 Claude 网页版的浏览器和 `claude.exe` 全走节点，排在国内直连前面），在当前订阅自己的脚本里给所有节点打开 UDP 转发，重启 Clash | `clash_verge.py status` 全 [OK]，包括「系统里实际的代理设置」「系统里登记的开机自启」「代理端口上的程序」；`verify` 为 [OK]（拦 QUIC 的规则和进程规则已加载，进程规则排在国内直连前面，节点都打开了 UDP 转发）。订阅的脚本被用户改过的，apply 不动它，会给出要加的那一行：照提示请用户在订阅上右键「编辑脚本」加上。端口上还有别的程序的，按那一项的提示请用户退出或卸载它（多半是别的代理软件、加速器），不要自己换端口绕过去。「代理模式」那一项会写出 Claude 的流量最后落在哪个节点，落在自动选择的组或 DIRECT 上的，按提示请用户在 Clash 里改。模式不对的，请用户在 Clash 首页改；系统里没生效的，请用户在 Clash「设置」页手动打开那个开关（截图 `assets/clash-4-settings.png`，图里虚拟网卡开着，那是原教程的状态） |
 | 5 | 代理变量 | 你 | `HTTPS_PROXY` 没设或端口和 status 的「代理端口」不一致时，`windows-setup.ps1 -ProxyPort <端口>`（macOS：`macos-setup.sh --proxy-port <端口>`） | 用户变量 `HTTPS_PROXY` 是 `http://127.0.0.1:<端口>` |
 | 6 | 系统 IPv6、网卡 DNS | 你；用户点「是」 | 见下面「提权运行」，只带 `-NetworkTask` | 日志里每块网卡 IPv6 关、DNS 为 `1.1.1.1, 8.8.8.8` |
 | 7 | 浏览器和指纹 | 用户设浏览器；你删字体，用户同意并点「是」 | 第 2 步命中的指纹项，除了时区（第 9 步），都在这一步处理。先交接 B：命中「国产浏览器」的，请用户先换成 Chrome、Edge、Firefox 或 Brave；两个浏览器都设的，两个都要做。命中「国产厂商字体」的，再按下面「删字体」处理，没命中就跳过 | 用户回复浏览器设完；字体删完、重启过，或者用户决定不删（尊重他的决定，最后报告里这一项照样是 [!]） |
@@ -183,6 +183,7 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
 | DNS：系统解析 | 不是国内运营商的 DNS |
 | WebRTC | 只出现 `.local` 地址或代理出口 IP |
 | IPv6 | 电脑上没有能用的 IPv6；开着就是 [X] |
+| UDP（QUIC、WebRTC、语音通话） | UDP 也从代理出口出去。不走节点就是 [X]，没开 TUN 也一样：用户随时可能自己打开 TUN，那时 QUIC 会带着真实 IP 访问 claude.ai |
 | 系统时区 | 不是中国时区，且与 IP 库多数结果一致 |
 | fuck-claude 评分 | 0–30 为低风险；中文版 Windows 的字体固定约 +14，正常 |
 | 出口 IP 质量 | 有滥用记录要换；机房或代理标记说明不理想，但能用 |
@@ -195,6 +196,7 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
 |---|---|
 | 代理开着，所以都走代理了 | 微信主程序、很多命令行和 Node 程序不认系统代理，要看实测出口 |
 | 开 TUN 最安全 | 微信会被迫出国；Clash 一退出就退回直连。`HTTPS_PROXY` 在代理断开时直接报错，不会漏出真实 IP |
+| 开着 TUN，UDP 自然也走代理 | Clash 的节点默认不转发 UDP（订阅里没写 `udp: true` 的都不转发），这时 Clash 会把 UDP 改成**直连**。浏览器和 Claude 桌面端访问 claude.ai 先试的 QUIC 就是 UDP。所以要拦 QUIC、给节点打开 UDP 转发，再用自检的 UDP 那一项实测 |
 | 退出 Clash 后 Claude 也连不上 | 只有 Claude Code 如此。Clash 正常退出时会关掉系统代理，浏览器和桌面端随即用真实 IP 直连 |
 | 网卡 DNS 改成 `127.0.0.1` 就防泄漏了 | 不开 TUN 时，迅雷、网易云等会拿到 Clash 的假 IP 而断网 |
 | DoH 写 `#GLOBAL` | GLOBAL 组常停在 DIRECT，结果 DoH 被墙；改用 `#RULES` |
@@ -211,4 +213,4 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
 - `scripts/vendor/fuckclaude-signals.js` 来自 `LinXiaoTao/FuckClaude`（MIT 许可）。上游改了评分规则时，用 `scripts/update_fuckclaude_signals.py` 同步：先只看 commit，再用 `--commit` 构建，最后加 `--yes` 写入。
 - `assets/` 里的截图改编自第三方配置教程：已打码，并按本路线重新标注。Clash Verge 界面改版后需要重新截图。
 - `scripts/setup/fonts.py` 的名单直接从 `vendor/fuckclaude-signals.js` 的 `FONTS_CN_VENDOR` 读，同步上游规则后自动跟着变；上游改了变量名，脚本会报错。
-- `scripts/setup/clash_verge.py` 依赖 Clash Verge 的配置文件布局：`profiles.yaml` 里的 `current` 和 `option.rules`、`dns_config.yaml`、生成出来的 `clash-verge.yaml`。Clash Verge 大改版后要核对一遍。
+- `scripts/setup/clash_verge.py` 依赖 Clash Verge 的配置文件布局：`profiles.yaml` 里的 `current`、`option.rules` 和 `option.script`、`dns_config.yaml`、生成出来的 `clash-verge.yaml`。Clash Verge 大改版后要核对一遍。

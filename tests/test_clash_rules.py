@@ -64,3 +64,15 @@ def test_runtime_process_first() -> None:
     assert cr.runtime_process_first(good)
     assert not cr.runtime_process_first(late)
     assert not cr.runtime_process_first("rules:\n- GEOSITE,cn,DIRECT\n")
+
+
+def test_has_quic_block_reads_the_prepend_list() -> None:
+    assert cr.has_quic_block(f"prepend:\n- {cr.QUIC_RULE}\n- GEOSITE,cn,DIRECT\n")
+    assert not cr.has_quic_block("prepend:\n- GEOSITE,cn,DIRECT\n")
+    assert not cr.has_quic_block(None)
+
+
+def test_quic_rule_survives_a_round_trip_through_the_rules_file() -> None:
+    new = cr.merge_prepend("prepend: []\n", [cr.QUIC_RULE, *CN])
+    assert f"- {cr.QUIC_RULE}\n" in new  # 不加引号，Clash Verge 能原样读
+    assert cr.prepend_entries(new) == [cr.QUIC_RULE, *CN]

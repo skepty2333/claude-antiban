@@ -254,6 +254,8 @@ def test_main_end_to_end_with_fake_network(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(nc, "cloudflare_colo", lambda proxy: {"colo": "SJC"})
     monkeypatch.setattr(nc, "dns_os_resolver", lambda proxy: {"servers": [], "lookups_ok": 6})
     monkeypatch.setattr(nc, "direct_ipv6", lambda: {"reachable": False})
+    monkeypatch.setattr(nc, "stun_via_proxy", lambda proxy: {"ip": EXIT, "server": "stun.example"})
+    monkeypatch.setattr(nc, "stun_direct", lambda: {"ip": REAL, "server": "stun.example"})
     monkeypatch.setattr(nc, "dns_register", lambda proxy: ["id"])
     monkeypatch.setattr(nc, "dns_servers", lambda ids, proxy: [{"country_code": "US", "isp": "CF"}])
     monkeypatch.setattr(nc, "ip_reputation", lambda ip, proxy: {"isResidential": True})

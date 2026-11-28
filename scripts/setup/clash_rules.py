@@ -4,12 +4,17 @@
 这个请求就绕过代理、带着真实 IP 出去。给 Claude 专用的浏览器和 Claude 程序加 PROCESS-NAME
 规则、排在国内直连规则前面，它们的流量就一律走节点。不开 TUN 时 mihomo 也能认出系统代理
 连接来自哪个进程（Windows 上实测过）；macOS 的进程名没有在真机上验证过。
+
+为什么最前面还要拦 QUIC（UDP 443）：节点没打开 UDP 转发时，Clash 会把 UDP 改成直连。开着虚拟网卡时，
+浏览器和 Claude 桌面端访问 claude.ai 先试的 QUIC 就会带着真实 IP 出去。拦掉之后它们自动改用 TCP，
+TCP 一定走节点；走系统代理时浏览器的 UDP 本来就不进 Clash，这条规则不影响任何东西。
 """
 from __future__ import annotations
 
 import re
 
 PREPEND_RULES = ("GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT,no-resolve")
+QUIC_RULE = "AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"
 BROWSERS = {
     "chrome": {"win32": ("chrome.exe",), "darwin": ("Google Chrome", "Google Chrome Helper")},
     "edge": {"win32": ("msedge.exe",), "darwin": ("Microsoft Edge", "Microsoft Edge Helper")},
@@ -124,9 +129,21 @@ def has_prepend_rules(text: str | None) -> bool:
         return False
 
 
+def has_quic_block(text: str | None) -> bool:
+    try:
+        return QUIC_RULE in prepend_entries(text or "")
+    except ValueError:
+        return False
+
+
+def runtime_rules(runtime: str) -> list[str]:
+    """Clash 实际加载的配置里所有列表项（规则也在里面），去掉引号。"""
+    return [unquote(m.group(1)) for m in map(LIST_ITEM.match, runtime.splitlines()) if m]
+
+
 def runtime_process_first(runtime: str) -> bool:
     """Clash 实际加载的规则里，进程规则排在国内直连规则前面。"""
-    lines = [unquote(m.group(1)) for m in map(LIST_ITEM.match, runtime.splitlines()) if m]
+    lines = runtime_rules(runtime)
     process = next((i for i, rule in enumerate(lines) if rule.startswith(PROCESS_PREFIX)), None)
     domestic = next((i for i, rule in enumerate(lines) if rule == PREPEND_RULES[0]), None)
     return process is not None and (domestic is None or process < domestic)

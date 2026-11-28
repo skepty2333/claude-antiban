@@ -162,6 +162,18 @@ def test_save_report_masks_real_ip_unless_full(tmp_path):
     assert "198.51.100.20" in full.read_text(encoding="utf-8")
 
 
+def test_save_report_masks_the_ip_a_udp_leak_exposed_under_tun(tmp_path):
+    # TUN：直连也从出口出去，real_ip 认不出真实 IP；UDP 漏出去时 STUN 看到的就是它
+    exit_ip, leaked = "203.0.113.10", "198.51.100.20"
+    report = {"browser": {"claudeTrace": {"ip": exit_ip}},
+              "paths": {"direct": {"echo": {"ip": exit_ip}}, "env_proxy": {"echo": {}}, "system_proxy": {"echo": {}}},
+              "consensus": {"ip": exit_ip}, "udp": {"proxy": {"ip": exit_ip}, "direct": {"ip": leaked}}}
+    path = tmp_path / "r.json"
+    sc.save_report(report, path, full=False)
+    text = path.read_text(encoding="utf-8")
+    assert leaked not in text and "198.51.x.x" in text and exit_ip in text
+
+
 # ---------------------------------------------------------------- netchecks guards
 
 @pytest.mark.parametrize("url", [

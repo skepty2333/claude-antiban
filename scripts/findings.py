@@ -336,6 +336,45 @@ def eval_ipv6(report: Json, country: Optional[str]) -> Json:
     return finding("ipv6", title, "ok", "本机没有可用的 IPv6 出口")
 
 
+UDP_FIX = "运行 scripts/setup/clash_verge.py apply（拦掉 QUIC、给节点打开 UDP 转发），再测一次"
+
+
+def eval_udp(report: Json, exit_addr: Optional[str], tun: bool) -> Json:
+    """UDP 从哪出去。节点不转发 UDP 时 Clash 会改成直连：开着虚拟网卡时 QUIC、WebRTC 都带着真实 IP 出去。
+
+    用户随时可能自己打开虚拟网卡（很多人觉得开了更安全），所以不管这次有没有开，UDP 不走节点都算严重。
+    """
+    title = "UDP（QUIC、WebRTC、语音通话）"
+    udp = report.get("udp") or {}
+    probe = (udp.get("direct") if tun else udp.get("proxy")) or {}
+    ip = probe.get("ip")
+    if not exit_addr or exit_country(report) in RESTRICTED:
+        return finding("udp", title, "info", "没有可比较的代理出口，UDP 没法判断")
+    if not probe:
+        return finding("udp", title, "info", "没设代理，没测 UDP")
+    if not ip:
+        if tun:
+            return finding("udp", title, "info", "开着虚拟网卡，UDP 发出去没有回应：不会漏 IP，但语音通话这类用 UDP 的软件可能连不上")
+        return finding("udp", title, "info",
+                       f"经代理发 UDP 没测出来（{str(probe.get('error'))[:100]}）：代理端口不支持 SOCKS5，或者节点不转发 UDP。"
+                       "不转发时 UDP 只会断，不会漏")
+    if _family(ip) != _family(exit_addr):
+        return finding("udp", title, "info", f"UDP 出口 {mask_ip(ip)} 和代理出口 {exit_addr} 是不同的 IP 版本，无法比较")
+    if ip == exit_addr:
+        if tun:
+            return finding("udp", title, "ok", "开着虚拟网卡，UDP 也从代理出口出去")
+        return finding("udp", title, "ok", "经代理发的 UDP 也从代理出口出去：以后打开虚拟网卡，UDP 也不会漏")
+    if tun:
+        return finding("udp", title, "bad",
+                       f"开着虚拟网卡，UDP 却从 {mask_ip(ip)} 出去，不是代理出口：节点没打开 UDP 转发，Clash 把 UDP 改成了直连。"
+                       f"浏览器和 Claude 桌面端访问 claude.ai 时先试的 QUIC 就是 UDP，会带着真实 IP 出去，{ALONE}。{UDP_FIX}",
+                       "routing")
+    return finding("udp", title, "bad",
+                   f"经代理发的 UDP 从 {mask_ip(ip)} 出去，不是代理出口：节点没打开 UDP 转发，Clash 把 UDP 改成了直连。"
+                   "现在走系统代理，浏览器的 UDP 暂时不经过 Clash；但只要打开虚拟网卡（很多人以为开了更安全），"
+                   f"浏览器和 Claude 桌面端访问 claude.ai 的 QUIC 就会带着真实 IP 出去，{ALONE}。{UDP_FIX}", "routing")
+
+
 # ---------------------------------------------------------------- environment
 
 def eval_timezone(report: Json) -> Json:
@@ -527,6 +566,7 @@ def evaluate(report: Json) -> list[Json]:
         eval_dns_os(report, country),
         eval_webrtc(report, exit_addr),
         eval_ipv6(report, country),
+        eval_udp(report, exit_addr, tun),
         eval_timezone(report),
         eval_fingerprint(report),
         eval_ip_quality(report),

@@ -79,6 +79,7 @@ prepend:
   `PROXY` 换成你固定节点所在的 select 组名。
 - 连自己的国内服务器（SSH、远程桌面）会绕道海外：加规则 `IP-CIDR,服务器IP/32,DIRECT,no-resolve`。
 - 与电脑热点、虚拟机网卡冲突：在客户端里绑定真实的物理网卡；或把 TUN stack 在 `gvisor`/`system` 间切换。
+- **UDP 会走直连**：见下面「两档都必须做」的 UDP 一条。开 TUN 之前必须先做好，并用自检的 UDP 项实测。
 
 ## 两档都必须做
 
@@ -91,6 +92,14 @@ prepend:
 
   新出现的网卡（USB 网卡、手机共享、新 VPN 网卡）默认会开 IPv6。`scripts/setup/windows-setup.ps1 -NetworkTask` 会装一个计划任务，每次开机、每次联网都重新关一遍，同时把网卡 DNS 固定成 `1.1.1.1`/`8.8.8.8`（加 `-KeepDns` 则不动 DNS）；macOS 用 `macos-setup.sh --network`（对应 `--keep-dns`）。
 
+- **UDP**：mihomo 的节点默认不转发 UDP（`udp` 默认 false，见 [mihomo 文档](https://wiki.metacubex.one/en/config/proxies/)）。一条 UDP 连接命中的节点不支持 UDP 时，mihomo 会跳过这条规则往下找，最后落到 **DIRECT**（源码 `tunnel/tunnel.go` 的规则匹配）。走系统代理时浏览器的 UDP 不进 Clash，暂时没事；一开 TUN，QUIC（Chrome、Edge 和 Claude 桌面端访问 claude.ai 时优先试 UDP 443）、WebRTC、语音通话就会带着真实 IP 出去。用户随时可能自己打开 TUN，所以两档都要做：
+
+  1. 规则最前面拦掉 QUIC：`AND,((NETWORK,UDP),(DST-PORT,443)),REJECT`。浏览器发现 QUIC 不通会自动改用 TCP，网页照常打开，国内网站也一样。副作用只有 DNS over HTTP/3 会被一起拦掉，本 skill 的 DNS 覆写用的是 TCP 上的 DoH，不受影响（`prefer-h3` 保持 false）。
+  2. 给节点打开 UDP 转发：在当前订阅自己的「脚本」里把每个节点设成 `udp: true`（proxy-providers 用 `override.udp`）。服务端不支持 UDP 的节点，UDP 会连不上，但不会漏。
+
+  `clash_verge.py apply` 两件都做；订阅的脚本被用户改过的不动，只提示要加的那一行。验收看 `selfcheck.py` 的「UDP」项：它经代理端口用 SOCKS5 向 Google、Cloudflare 的 STUN 服务器发 UDP，看对方看到的 IP 是不是代理出口；开着 TUN 时再直接发一次。不是代理出口就是 [X]。
+- **WebRTC 和 TUN**：WebRTC Limiter（`disable_non_proxied_udp`）在没设代理时（比如只开 TUN）具体怎么做，各方说法不一，不能只靠它，上面 UDP 那两条都要做。
+
 ## 验收
 
-运行 `python scripts/selfcheck.py --browser <使用 Claude 网页版的浏览器>`，要求：浏览器、系统代理、Claude Code 三行都是 [OK]，出口相同，且出口国家不是 CN/HK/MO。
+运行 `python scripts/selfcheck.py --browser <使用 Claude 网页版的浏览器>`，要求：浏览器、系统代理、Claude Code 三行都是 [OK]，出口相同，且出口国家不是 CN/HK/MO；UDP 那一项也是 [OK]。

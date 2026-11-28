@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import socket
+import struct
 import sys
 import time
 import urllib.parse
@@ -32,6 +34,11 @@ ECHO_ENDPOINTS = ("https://checkip.amazonaws.com", "https://icanhazip.com", "htt
 DNSLEAKTEST_API = "https://www.dnsleaktest.com/api/v1/"
 IPV6_PROBES = (("2606:4700:4700::1111", 443), ("2001:4860:4860::8888", 443))
 FORBIDDEN_HOSTS = ("claude.ai", "claude.com", "anthropic.com")
+# Neutral STUN servers: they answer "which IP did this UDP packet come from".
+STUN_SERVERS = (("stun.l.google.com", 19302), ("stun.cloudflare.com", 3478))
+STUN_MAGIC = 0x2112A442
+STUN_TRIES = 2
+STUN_WAIT = 2.5
 MAX_BYTES = 1_000_000
 
 
@@ -346,3 +353,149 @@ def ip_country(ip: str, proxy: Optional[str]) -> Json:
         return {"country": j.get("country_code"), "isp": (j.get("connection") or {}).get("isp")}
     except Exception as exc:  # noqa: BLE001
         return {"error": _err(exc)}
+
+
+# ---------------------------------------------------------------- UDP (STUN)
+# Which IP do UDP packets leave from? Clash turns UDP into a direct connection when the
+# node has no `udp: true`, so under TUN, QUIC and WebRTC would carry the real IP.
+
+def stun_request() -> tuple[bytes, bytes]:
+    tid = os.urandom(12)
+    return struct.pack("!HHI", 0x0001, 0, STUN_MAGIC) + tid, tid
+
+
+def parse_stun(data: bytes, tid: bytes) -> Optional[str]:
+    """IPv4 in a STUN Binding success response (XOR-MAPPED-ADDRESS, else MAPPED-ADDRESS)."""
+    if len(data) < 20:
+        return None
+    mtype, length, magic = struct.unpack("!HHI", data[:8])
+    if mtype != 0x0101 or magic != STUN_MAGIC or data[8:20] != tid:
+        return None
+    pos, end, plain = 20, min(len(data), 20 + length), None
+    while pos + 4 <= end:
+        atype, alen = struct.unpack("!HH", data[pos:pos + 4])
+        value = data[pos + 4:pos + 4 + alen]
+        if atype in (0x0020, 0x0001) and len(value) >= 8 and value[1] == 0x01:
+            raw = value[4:8]
+            if atype == 0x0020:
+                return socket.inet_ntoa(bytes(b ^ m for b, m in zip(raw, struct.pack("!I", STUN_MAGIC))))
+            plain = plain or socket.inet_ntoa(raw)
+        pos += 4 + alen + (-alen % 4)
+    return plain
+
+
+def _stun_exchange(send: Any, recv: Any, sock: socket.socket) -> Optional[str]:
+    """Send a Binding request (retried, UDP may drop) and return the mapped IPv4."""
+    request, tid = stun_request()
+    sock.settimeout(STUN_WAIT)
+    for _ in range(STUN_TRIES):
+        send(request)
+        try:
+            while True:
+                ip = parse_stun(recv(), tid)
+                if ip:
+                    return ip
+        except socket.timeout:
+            continue
+    return None
+
+
+def _stun_each(attempt: Any) -> Json:
+    errors = []
+    for host, port in STUN_SERVERS:
+        try:
+            ip = attempt(host, port)
+        except (OSError, ValueError) as exc:
+            errors.append(f"{host} {_err(exc)}")
+            continue
+        if ip:
+            return {"ip": ip, "server": host}
+        errors.append(f"{host} 没有回应")
+    return {"error": " | ".join(errors)}
+
+
+def stun_direct() -> Json:
+    """UDP straight from this machine (under TUN, Clash still decides where it goes)."""
+    def attempt(host: str, port: int) -> Optional[str]:
+        addr = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            return _stun_exchange(lambda data: sock.sendto(data, addr), lambda: sock.recvfrom(2048)[0], sock)
+
+    return _stun_each(attempt)
+
+
+def _recv_exact(sock: socket.socket, size: int) -> bytes:
+    data = b""
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise OSError("代理端口提前断开了连接")
+        data += chunk
+    return data
+
+
+def _read_socks_addr(read: Any, atyp: int) -> str:
+    if atyp == 1:
+        return socket.inet_ntoa(read(4))
+    if atyp == 4:
+        return socket.inet_ntop(socket.AF_INET6, read(16))
+    if atyp == 3:
+        return read(read(1)[0]).decode("ascii", "replace")
+    raise OSError(f"看不懂的 SOCKS5 地址类型 {atyp}")
+
+
+def socks5_udp_associate(host: str, port: int, timeout: float = 6) -> tuple[socket.socket, tuple[str, int]]:
+    """Open a SOCKS5 UDP ASSOCIATE on the proxy port; returns (control connection, relay address)."""
+    ctrl = socket.create_connection((host, port), timeout=timeout)
+    try:
+        ctrl.sendall(b"\x05\x01\x00")
+        if _recv_exact(ctrl, 2) != b"\x05\x00":
+            raise OSError("代理端口不接受无密码的 SOCKS5")
+        ctrl.sendall(b"\x05\x03\x00\x01" + bytes(6))
+        head = _recv_exact(ctrl, 4)
+        if head[0] != 5 or head[1] != 0:
+            raise OSError(f"代理拒绝了 SOCKS5 UDP（代码 {head[1]}）")
+        relay = _read_socks_addr(lambda n: _recv_exact(ctrl, n), head[3])
+        relay_port = struct.unpack("!H", _recv_exact(ctrl, 2))[0]
+    except BaseException:
+        ctrl.close()
+        raise
+    if relay in ("0.0.0.0", "::"):
+        relay = host
+    return ctrl, (relay, relay_port)
+
+
+def _socks_unwrap(data: bytes) -> bytes:
+    """Strip the SOCKS5 UDP header (RSV RSV FRAG ATYP ADDR PORT)."""
+    if len(data) < 4 or data[2] != 0:
+        return b""
+    pos = 4
+    sizes = {1: 4, 4: 16}
+    if data[3] in sizes:
+        pos += sizes[data[3]]
+    elif data[3] == 3 and len(data) > 4:
+        pos += 1 + data[4]
+    else:
+        return b""
+    return data[pos + 2:]
+
+
+def stun_via_proxy(proxy: Optional[str]) -> Json:
+    """UDP sent through the proxy port with SOCKS5 (Clash mixed ports accept it): does it leave via the node?"""
+    parts = urllib.parse.urlsplit(proxy or "")
+    if not parts.hostname or not parts.port:
+        return {"error": "没有可用的代理地址"}
+
+    def attempt(host: str, port: int) -> Optional[str]:
+        ctrl, relay = socks5_udp_associate(parts.hostname, parts.port)
+        family, _, _, _, relay_addr = socket.getaddrinfo(relay[0], relay[1], type=socket.SOCK_DGRAM)[0]
+        name = host.encode("ascii")
+        header = b"\x00\x00\x00\x03" + bytes([len(name)]) + name + struct.pack("!H", port)
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:
+                return _stun_exchange(lambda data: sock.sendto(header + data, relay_addr),
+                                      lambda: _socks_unwrap(sock.recvfrom(2048)[0]), sock)
+        finally:
+            ctrl.close()
+
+    return _stun_each(attempt)

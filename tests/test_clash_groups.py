@@ -214,5 +214,5 @@ def test_main_apply_accepts_two_browsers(tmp_path, capsys):
     assert cv.main(["apply", "--dir", str(app), "--browser", "chrome", "edge", "--no-restart"]) == 0
     rules = cv.prepend_entries((app / "profiles" / "rRules01.yaml").read_text(encoding="utf-8"))
     if sys.platform == "win32":
-        assert rules[:3] == ["PROCESS-NAME,chrome.exe,PROXY", "PROCESS-NAME,msedge.exe,PROXY",
+        assert rules[1:4] == ["PROCESS-NAME,chrome.exe,PROXY", "PROCESS-NAME,msedge.exe,PROXY",
                              "PROCESS-NAME,claude.exe,PROXY"]
