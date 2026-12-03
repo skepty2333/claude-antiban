@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import ipaddress
+import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -50,6 +52,59 @@ def test_exit_country_falls_back_to_ipinfo(monkeypatch):
     assert sv.exit_country("p") == "JP"
     monkeypatch.setitem(nc.GEO_SOURCES, "ipinfo.io", lambda proxy: (_ for _ in ()).throw(OSError("down")))
     assert sv.exit_country("p") is None
+
+
+HOLDER = (
+    "import ctypes, sys, time\n"
+    "k = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+    "k.CreateMutexW.restype = ctypes.c_void_p\n"
+    "h = k.CreateMutexW(None, True, sys.argv[1])\n"
+    "print('held', flush=True)\n"
+    "time.sleep(float(sys.argv[2]))\n"
+)
+
+
+def hold_mutex(name: str, seconds: float) -> subprocess.Popen:
+    """另一个进程拿着互斥体 seconds 秒后退出（像正在被结束的旧后台程序）。"""
+    holder = subprocess.Popen([sys.executable, "-I", "-c", HOLDER, name, str(seconds)],
+                              stdout=subprocess.PIPE, text=True)
+    assert holder.stdout.readline().strip() == "held"
+    return holder
+
+
+def close(handle) -> None:
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.ReleaseMutex(ctypes.c_void_p(handle))
+    kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_single_instance_waits_for_the_previous_one_to_exit():
+    # 计划任务 /End 返回时旧进程还没退干净；紧接着 /Run 起来的新进程不能就此放弃
+    name = f"Local\\claude-antiban-gate-test-{uuid.uuid4()}"
+    holder = hold_mutex(name, 1)
+    started = time.monotonic()
+    handle = sv._single_instance(name, wait=10)
+    try:
+        assert handle is not None
+        assert time.monotonic() - started > 0.3
+    finally:
+        holder.wait(5)
+        if handle:
+            close(handle)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_single_instance_gives_up_while_another_keeps_running():
+    name = f"Local\\claude-antiban-gate-test-{uuid.uuid4()}"
+    holder = hold_mutex(name, 30)
+    try:
+        assert sv._single_instance(name, wait=0.3) is None
+    finally:
+        holder.kill()
+        holder.wait(5)
 
 
 def test_clash_reader_finds_controller_once_and_again_after_errors(monkeypatch):

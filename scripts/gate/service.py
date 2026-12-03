@@ -30,7 +30,8 @@ STATE_FILE = STATE_DIR / "state.json"
 LOG_FILE = STATE_DIR / "gate.log"
 MUTEX_NAME = "Local\\claude-antiban-gate"
 CHECK_TIMEOUT = 2.0
-ERROR_ALREADY_EXISTS = 183
+PREVIOUS_EXIT_WAIT = 20.0  # 秒：等上一个后台程序退干净；gate.py install 最多等 30 秒出结论
+WAIT_OBJECT_0, WAIT_ABANDONED = 0x0, 0x80
 POWERSHELL = cp.POWERSHELL
 TOAST_APP = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
 TOAST_SCRIPT = (
@@ -164,14 +165,25 @@ def _logged_state(state: dict) -> None:
         log.info("状态：%s", "；".join(state["reasons"]))
 
 
-def _single_instance() -> Any:
-    """同一用户只跑一个后台程序；已经有一个在跑时返回 None。"""
+def _single_instance(name: str = MUTEX_NAME, wait: float = PREVIOUS_EXIT_WAIT) -> Any:
+    """同一用户只跑一个后台程序：拿到互斥体返回句柄，另一个在跑就返回 None。
+
+    计划任务的 /End 返回时旧进程可能还没退干净，紧接着 /Run 起来的新进程要等它，
+    不能看到互斥体还在就退出（那样 Claude 会一直断网，直到 5 分钟后计划任务再拉起来）。
+    旧进程被强行结束时互斥体变成"被遗弃"，等待方照样能拿到。
+    """
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
-    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
-    if not handle or ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+    kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+    kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+    handle = kernel32.CreateMutexW(None, False, name)
+    if not handle:
         return None
-    return handle
+    if kernel32.WaitForSingleObject(handle, int(wait * 1000)) in (WAIT_OBJECT_0, WAIT_ABANDONED):
+        return handle
+    kernel32.CloseHandle(handle)
+    return None
 
 
 def _setup_logging() -> None:
@@ -190,9 +202,10 @@ def build_deps(reader: ClashReader, filters: WfpFilters, pool: ThreadPoolExecuto
 
 def main(stop: threading.Event | None = None) -> int:
     mutex = _single_instance()
-    if mutex is None:
-        return 0
     _setup_logging()
+    if mutex is None:
+        log.info("已经有一个后台程序在运行，pid %s 退出", os.getpid())
+        return 0
     stop = stop or threading.Event()
     reader = ClashReader()
     try:
