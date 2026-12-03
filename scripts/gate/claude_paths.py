@@ -19,6 +19,7 @@ POWERSHELL = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" 
 APPX_COMMAND = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
                 "(Get-AppxPackage -Name Claude | Select-Object -First 1).InstallLocation")
 NPM_SUFFIXES = (".cmd", ".ps1", ".bat", "")
+NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW：后台程序没有控制台，不加这个标志子进程会弹出窗口
 
 
 def installed_paths(env: Mapping[str, str], appx: str | None, which: Callable[[str], str | None]) -> set[str]:
@@ -49,7 +50,7 @@ def appx_location(run: Callable[..., Any] = subprocess.run) -> str | None:
     """桌面端（商店版）的安装目录；没装返回 None。PowerShell 较慢，别频繁调用。"""
     try:
         result = run([POWERSHELL, "-NoProfile", "-Command", APPX_COMMAND], capture_output=True,
-                     encoding="utf-8", errors="replace", timeout=60)
+                     encoding="utf-8", errors="replace", timeout=60, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     location = (result.stdout or "").strip()

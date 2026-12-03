@@ -69,6 +69,18 @@ def test_appx_location_missing(result):
     assert cp.appx_location(lambda args, **kwargs: result) is None
 
 
+def test_appx_location_opens_no_console_window():
+    # 后台程序用 pythonw 运行、没有控制台，子进程不带这个标志就会弹出一个 PowerShell 窗口
+    seen = {}
+
+    def run(args, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    cp.appx_location(run)
+    assert seen.get("creationflags", 0) & cp.NO_WINDOW == cp.NO_WINDOW != 0
+
+
 def test_appx_location_survives_powershell_failure():
     def run(args, **kwargs):
         raise subprocess.TimeoutExpired(args, 1)
