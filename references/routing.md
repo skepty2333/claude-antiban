@@ -100,6 +100,12 @@ prepend:
   `clash_verge.py apply` 两件都做；订阅的脚本被用户改过的不动，只提示要加的那一行。验收看 `selfcheck.py` 的「UDP」项：它经代理端口用 SOCKS5 向 Google、Cloudflare 的 STUN 服务器发 UDP，看对方看到的 IP 是不是代理出口；开着 TUN 时再直接发一次。不是代理出口就是 [X]。
 - **WebRTC 和 TUN**：WebRTC Limiter（`disable_non_proxied_udp`）在没设代理时（比如只开 TUN）具体怎么做，各方说法不一，不能只靠它，上面 UDP 那两条都要做。
 
+## 可选：网络闸门（Windows + Clash Verge）
+
+上面两档都是约定，还有两个洞堵不上：Claude 的程序自己不走代理（防火墙规则能管），以及 Clash 本身被切到直连模式、或者 Claude 的组选成了 DIRECT（这时 Claude 连的还是本机端口，是 Clash 替它直连出去的，防火墙看不出来）。
+
+`scripts/gate/gate.py install` 两个都管：用 WFP 让 `claude.exe` 只能连本机和 Clash 的 fake-ip 段；后台程序每 0.5 秒读 Clash 的控制接口，不安全就撤掉放行，Claude 立刻断网。Windows 防火墙规则做不到"断网"这一半：实测它拦不住到 127.0.0.1 的连接。细节和已知限制见 `docs/gate-design.md`。
+
 ## 验收
 
 运行 `python scripts/selfcheck.py --browser <使用 Claude 网页版的浏览器>`，要求：浏览器、系统代理、Claude Code 三行都是 [OK]，出口相同，且出口国家不是 CN/HK/MO；UDP 那一项也是 [OK]。

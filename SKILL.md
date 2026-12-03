@@ -109,6 +109,7 @@ Claude 能看到的只有两样东西：发往它服务器的连接，和浏览�
 | 10 | 完整检测，和起点对比 | 你；用户别关检测页 | `python <skill>/scripts/selfcheck.py --browser <同第 2 步>`；两个浏览器都设的，`--browser A --also B` 和 `--browser B --also A` 各跑一次 | "严重"为 0，主要项 [OK]。把起点和现在的 fuck-claude 分数、各项变化列给用户看 |
 | 11 | 登录 | 用户 | 交接 D（用户还没有账号，就停在这里等） | 用户回复登录好了 |
 | 12 | Claude Code（需要的话） | 你 | 按 Anthropic 官方文档安装，Windows 先装 Git for Windows | `Get-Command claude` 找得到。不要运行 `claude` 来测试 |
+| 13 | 网络闸门（可选，Windows + Clash Verge） | 你；用户点「是」 | 见下面「网络闸门」 | `gate.py status` 显示"现在安全"，列出的 Claude 程序齐全 |
 
 **用 v2rayN 的**：status 会报"没找到 Clash Verge"。交接 A、C 时让用户看 SETUP 附录 A，开关也请他照附录 A 自己设，路由选「全局」（v2rayN 做不了专用浏览器的进程规则）；第 4 步和第 8 步里的 `apply` 跳过；端口是 v2rayN 左下角 `mixed:` 后面的数字（默认 10808）。
 
@@ -149,6 +150,15 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
 **macOS**：`macos-setup.sh --network` 和 `--timezone <IANA 时区名>` 要 sudo，把带绝对路径的命令按交接格式交给用户，在「终端」里运行，先加 `--dry-run`。macOS 脚本和 `clash_app.py` 里的 macOS 部分都没有在真机上完整验证过，预演不能省；`apply` 没能重启 Clash 的话，请用户自己退出再打开。
 
 **Clash 改坏了**（用户说网页打不开）：运行 `clash_verge.py restore`，用备份还原并重启 Clash。
+
+**网络闸门（第 13 步，可选，只支持 Windows + Clash Verge）**：用 WFP 让 Claude 的程序只能连本机的 Clash；后台程序每 0.5 秒读一次 Clash 的控制接口，直连模式、Claude 的组落在 DIRECT、出口在受限地区、Clash 没在运行时撤掉放行，Claude 立刻断网，并弹通知说明原因。后台程序出故障时同样是断网。agent 运行的 curl、git、pip 不受影响。设计和已知限制见 `docs/gate-design.md`。
+
+1. 前提：第 10 步"严重"为 0，`clash_verge.py verify` 为 [OK]（闸门要求 `PROCESS-NAME,claude.exe` 规则已加载）。Claude Code 必须是原生安装；`gate.py status` 会提示 npm 装的。
+2. 用大白话讲清：它防什么（自己忘了切回直连、Clash 没开时 Claude 直连）、代价（连不了局域网地址，开机后要等几秒才联网）、怎么卸。**安装时 Claude 会先断网几秒，等后台程序确认安全才恢复；如果你就是 Claude，你也会断。** 所以装之前先把这两条命令原样给用户，告诉他 Claude 连不上时自己在 PowerShell 里运行：
+   - 看原因：`python "C:\Program Files\claude-antiban-gate\gate.py" status`
+   - 卸载：`python "C:\Program Files\claude-antiban-gate\gate.py" uninstall`
+3. 用户同意后，提醒会弹管理员确认窗口，再运行 `python <skill>/scripts/gate/gate.py install`（它自己申请管理员权限）。输出里应有"现在安全"。显示断网的，按原因修：多半是规则没加载（`clash_verge.py apply`）或者组选了 DIRECT（请用户在 Clash 里改）。
+4. 不要为了演示去切直连模式、选 DIRECT 或退出 Clash：切换的那一瞬间最多有 0.5 秒的空档。闸门的判断逻辑有单元测试覆盖。
 
 ## 体检流程
 
@@ -197,6 +207,7 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
 | 代理开着，所以都走代理了 | 微信主程序、很多命令行和 Node 程序不认系统代理，要看实测出口 |
 | 开 TUN 最安全 | 微信会被迫出国；Clash 一退出就退回直连。`HTTPS_PROXY` 在代理断开时直接报错，不会漏出真实 IP |
 | 开着 TUN，UDP 自然也走代理 | Clash 的节点默认不转发 UDP（订阅里没写 `udp: true` 的都不转发），这时 Clash 会把 UDP 改成**直连**。浏览器和 Claude 桌面端访问 claude.ai 先试的 QUIC 就是 UDP。所以要拦 QUIC、给节点打开 UDP 转发，再用自检的 UDP 那一项实测 |
+| 系统代理、`HTTPS_PROXY`、进程规则都设好了，Claude 就不会直连 | 这些都是约定。Clash 被切到直连模式、Claude 的组选成 DIRECT，Claude 照样从真实 IP 出去，而且用户常常切完就忘。要硬保证就装网络闸门（第 13 步，Windows） |
 | 退出 Clash 后 Claude 也连不上 | 只有 Claude Code 如此。Clash 正常退出时会关掉系统代理，浏览器和桌面端随即用真实 IP 直连 |
 | 网卡 DNS 改成 `127.0.0.1` 就防泄漏了 | 不开 TUN 时，迅雷、网易云等会拿到 Clash 的假 IP 而断网 |
 | DoH 写 `#GLOBAL` | GLOBAL 组常停在 DIRECT，结果 DoH 被墙；改用 `#RULES` |
@@ -213,4 +224,5 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
 - `scripts/vendor/fuckclaude-signals.js` 来自 `LinXiaoTao/FuckClaude`（MIT 许可）。上游改了评分规则时，用 `scripts/update_fuckclaude_signals.py` 同步：先只看 commit，再用 `--commit` 构建，最后加 `--yes` 写入。
 - `assets/` 里的截图改编自第三方配置教程：已打码，并按本路线重新标注。Clash Verge 界面改版后需要重新截图。
 - `scripts/setup/fonts.py` 的名单直接从 `vendor/fuckclaude-signals.js` 的 `FONTS_CN_VENDOR` 读，同步上游规则后自动跟着变；上游改了变量名，脚本会报错。
+- `scripts/gate/` 依赖 mihomo 控制接口（Clash Verge 的命名管道 `verge-mihomo*`；`/configs`、`/rules`、`/proxies` 的字段名和类型名，如 `ProcessName`、`Selector`、`now`）和 Claude 的安装位置（商店版桌面端、`%APPDATA%\Claude\claude-code\<版本>\<哈希>\claude.exe`、`~\.local\bin\claude.exe`）。接口字段变了，闸门会一直断网（不会漏）；安装位置变了，正在运行的 `claude.exe` 照样会被认出来；但 Claude 的程序如果改了名、不再叫 `claude.exe`，闸门就管不到它。对照 `docs/gate-design.md` 改。
 - `scripts/setup/clash_verge.py` 依赖 Clash Verge 的配置文件布局：`profiles.yaml` 里的 `current`、`option.rules` 和 `option.script`、`dns_config.yaml`、生成出来的 `clash-verge.yaml`。Clash Verge 大改版后要核对一遍。

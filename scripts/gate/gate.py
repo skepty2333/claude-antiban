@@ -223,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.output:
         sys.stdout = open(args.output, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束时关闭
-    else:
+    elif sys.stdout is not None:  # 计划任务用 pythonw 启动，没有控制台，stdout 是 None
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if args.command == "status":
         return status()

@@ -262,6 +262,36 @@ Claude 只需要它自己的三个入口走代理，用不着 TUN。
 
 **Claude 发来的邮件，只在专用浏览器里用网页邮箱打开。** 赠金、活动通知这类邮件一般带着追踪图片和跳转链接，打开、点击都会向发件方的服务器发请求，从哪个 IP 发出去，对方就看到哪个 IP。专用浏览器的流量全走节点，在这里打开就没问题；最好用 Gmail 网页版，它还会替你代理加载邮件里的图片。不要在手机上、或者不走代理的邮件客户端里打开，里面的链接也别在那些地方点。
 
+### 11. 可选：装上网络闸门（只支持 Windows + Clash Verge）
+
+**谁来做**：AI 装。它会弹出管理员确认窗口，你点「是」。
+
+前面的设置都是在"约定"：系统代理、代理变量告诉 Claude 走 Clash，规则告诉 Clash 把 Claude 送到节点。可约定会被悄悄打破，最常见的是你自己：某天把 Clash 切到了直连模式，或者在节点列表里点了 DIRECT，过几天忘了，直接打开 Claude，真实 IP 就出去了。
+
+网络闸门是一道硬开关：
+
+- **Claude 只能连 Clash。** Claude 的程序（桌面端、桌面端里的 Claude Code、命令行 Claude Code）想绕过 Clash 直接连外网，Windows 会直接拒绝。系统代理丢了、Clash 没开、程序自己不走代理，结果都是"连不上"，不会是"直连"。
+- **Clash 一不安全，Claude 立刻断网。** 后台程序每 0.5 秒看一眼 Clash：切到了直连模式、Claude 用的那个组选成了 DIRECT、节点换到了中国大陆或港澳、Clash 没在运行，都会让 Claude 断网，并弹通知告诉你为什么。改回来后自动恢复。
+- **出故障也是断网。** 后台程序崩溃、被关掉、开机还没启动，Claude 都是断网的，不会变成直连。
+
+不受影响的：AI 帮你运行的下载、安装命令（curl、git、pip 这些）不归闸门管，国内资源照常直连。
+
+代价：Claude 连不了局域网里的地址；开机后 Claude 要等几秒才能联网（闸门在确认出口国家）。
+
+Claude 断网时 AI 也用不了，所以下面两条命令你自己在 PowerShell 里运行：
+
+- Claude 连不上、又没弹通知，看原因：
+
+  ```powershell
+  python "C:\Program Files\claude-antiban-gate\gate.py" status
+  ```
+
+- 不想要闸门了，卸掉（会弹管理员确认窗口），Claude 恢复原样：
+
+  ```powershell
+  python "C:\Program Files\claude-antiban-gate\gate.py" uninstall
+  ```
+
 ---
 
 指纹评分规则来自 [LinXiaoTao/FuckClaude](https://github.com/LinXiaoTao/FuckClaude)（MIT 许可）。

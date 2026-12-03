@@ -95,6 +95,15 @@ def test_settled_waits_for_a_fresh_definite_answer():
     assert gate.settled(state(), started)
 
 
+def test_run_under_pythonw_has_no_stdout(monkeypatch):
+    import service
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(service, "main", lambda: 0)
+    assert gate.main(["run"]) == 0
+
+
 def test_non_windows_is_refused(monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "linux")
     assert gate.main(["status"]) == 2
