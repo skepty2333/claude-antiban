@@ -147,6 +147,20 @@ def test_pause_and_resume_need_admin_and_resume_does_not_copy(monkeypatch):
     assert calls == [("pause",), ("install", False)]
 
 
+def test_block_all_counts_programs_not_path_spellings():
+    # 商店版应用的 C:\Program Files\WindowsApps 和 D:\WindowsApps 两种写法算出同一个程序标识
+    same_app = {r"C:\Program Files\WindowsApps\Claude\claude.exe": "app-desktop",
+                r"D:\WindowsApps\Claude\claude.exe": "app-desktop",
+                r"C:\Users\u\.local\bin\claude.exe": "app-cli",
+                r"C:\gone\claude.exe": None}
+
+    class Engine:
+        def add_block(self, path):
+            return same_app[path]
+
+    assert gate.block_all(Engine(), same_app) == {"app-desktop", "app-cli"}
+
+
 def test_status_warns_about_npm_install():
     text = "\n".join(gate.status_lines(None, False, NOW, r"C:\npm\claude.cmd"))
     assert "npm" in text and "node.exe" in text

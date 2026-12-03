@@ -145,6 +145,11 @@ def _current_paths() -> set[str]:
     return cp.installed_paths(os.environ, cp.appx_location(), shutil.which) | cp.running_images()
 
 
+def block_all(engine, paths) -> set[str]:
+    """给每个路径加阻止过滤器，返回拦住的程序标识。同一个程序可能有两种路径写法，按标识去重。"""
+    return {app for app in (engine.add_block(path) for path in sorted(paths)) if app}
+
+
 def _stop_task() -> None:
     _run(["schtasks", "/End", "/TN", TASK_NAME])
 
@@ -161,7 +166,7 @@ def install(copy: bool = True) -> int:
         print(f"已复制到 {INSTALL_DIR}")
     with wfp.Engine() as engine:  # 先把 Claude 全部拦上，后台程序确认安全后才放行
         engine.ensure_base()
-        covered = [path for path in sorted(_current_paths()) if engine.add_block(path)]
+        covered = block_all(engine, _current_paths())
     print(f"已给 {len(covered)} 个 Claude 程序加上阻止过滤器")
     pythonw = str(Path(sys.executable).with_name("pythonw.exe"))
     xml = Path(tempfile.gettempdir()) / f"{TASK_NAME}.xml"
