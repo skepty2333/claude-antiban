@@ -278,7 +278,7 @@ Claude 只需要它自己的三个入口走代理，用不着 TUN。
 
 代价：Claude 连不了局域网里的地址；开机后 Claude 要等几秒才能联网（闸门在确认出口国家）。
 
-Claude 断网时 AI 也用不了，所以下面两条命令你自己在 PowerShell 里运行：
+Claude 断网时 AI 也用不了，所以下面几条命令你自己在 PowerShell 里运行（后三条会弹管理员确认窗口）：
 
 - Claude 连不上、又没弹通知，看原因：
 
@@ -286,7 +286,19 @@ Claude 断网时 AI 也用不了，所以下面两条命令你自己在 PowerShe
   python "C:\Program Files\claude-antiban-gate\gate.py" status
   ```
 
-- 不想要闸门了，卸掉（会弹管理员确认窗口），Claude 恢复原样：
+- 你确定网络没问题、闸门却一直断网，先暂停它。暂停后 Claude 不受闸门限制，重启电脑也不会自己恢复：
+
+  ```powershell
+  python "C:\Program Files\claude-antiban-gate\gate.py" pause
+  ```
+
+- 恢复闸门：
+
+  ```powershell
+  python "C:\Program Files\claude-antiban-gate\gate.py" resume
+  ```
+
+- 不想要闸门了，卸掉，Claude 恢复原样：
 
   ```powershell
   python "C:\Program Files\claude-antiban-gate\gate.py" uninstall

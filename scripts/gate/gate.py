@@ -1,8 +1,10 @@
 """网络闸门（可选的 Windows 加固）：Claude 程序只能经 Clash 联网，Clash 一不安全就断网。
 
-用法：python scripts/gate/gate.py install | status | uninstall
+用法：python scripts/gate/gate.py install | status | pause | resume | uninstall
   install    申请管理员权限，装到 C:\\Program Files\\claude-antiban-gate，登录时自动启动后台程序
   status     看闸门现在的状态（不需要管理员）
+  pause      申请管理员权限，停掉后台程序、删掉过滤器，Claude 不受限制；重启后仍是暂停
+  resume     申请管理员权限，恢复闸门（同 install，但不重新复制文件）
   uninstall  申请管理员权限，删掉全部过滤器、计划任务和文件，Claude 恢复原样
   run        后台程序本身，由计划任务调用
 设计见 docs/gate-design.md。
@@ -97,7 +99,10 @@ def status_lines(state: dict | None, installed: bool, now: float, npm: str | Non
         lines = ["网络闸门：没装。这是可选的 Windows 加固，见 README 的「网络闸门」一节。"]
     else:
         age = _age(state or {}, now)
-        if state is None or age is None or age > STALE_AFTER or state.get("stopped"):
+        if state and state.get("paused"):
+            lines = ["网络闸门：已暂停。Claude 不受闸门限制，Clash 不安全时也照样联网。",
+                     f'  恢复：python "{INSTALL_DIR / "gate.py"}" resume']
+        elif state is None or age is None or age > STALE_AFTER or state.get("stopped"):
             lines = ["网络闸门：已安装，但后台程序没在运行，Claude 现在一直断网。",
                      "  重新运行 install 修复，或运行 uninstall 卸掉闸门。"]
         elif state.get("safe"):
@@ -144,14 +149,16 @@ def _stop_task() -> None:
     _run(["schtasks", "/End", "/TN", TASK_NAME])
 
 
-def install() -> int:
+def install(copy: bool = True) -> int:
+    """copy=False 是 resume：文件已经在安装目录里，只重新加过滤器、启用并启动计划任务。"""
     import wfp
 
     _stop_task()
-    INSTALL_DIR.mkdir(parents=True, exist_ok=True)
-    for source, name in copy_plan(HERE):
-        shutil.copy2(source, INSTALL_DIR / name)
-    print(f"已复制到 {INSTALL_DIR}")
+    if copy:
+        INSTALL_DIR.mkdir(parents=True, exist_ok=True)
+        for source, name in copy_plan(HERE):
+            shutil.copy2(source, INSTALL_DIR / name)
+        print(f"已复制到 {INSTALL_DIR}")
     with wfp.Engine() as engine:  # 先把 Claude 全部拦上，后台程序确认安全后才放行
         engine.ensure_base()
         covered = [path for path in sorted(_current_paths()) if engine.add_block(path)]
@@ -191,14 +198,42 @@ def _wait_first_state(started: float) -> int:
     return 0
 
 
-def uninstall() -> int:
+def _clear_filters_after_watcher_exits() -> bool:
+    """等后台程序真的退出再删光过滤器。/End 返回时它可能还活着，还会再加阻止过滤器。
+
+    拿着互斥体删，这期间就算计划任务又拉起一个后台程序，它也只能等着。返回 False 表示没等到它退出。
+    """
+    import service
     import wfp
 
+    handle = service.single_instance()
+    try:
+        with wfp.Engine() as engine:
+            engine.delete_all()
+    finally:
+        if handle:
+            service.release_instance(handle)
+    return bool(handle)
+
+
+def pause() -> int:
+    import service
+
+    _stop_task()
+    _run(["schtasks", "/Change", "/TN", TASK_NAME, "/DISABLE"])  # 不再随登录和每 5 分钟自己起来
+    exited = _clear_filters_after_watcher_exits()
+    service.write_state({"safe": False, "paused": True, "reasons": [], "updated": time.time()}, STATE_FILE)
+    if not exited:
+        print("注意：后台程序 20 秒内没退出，过滤器已删；还连不上就重启电脑（暂停状态重启后保持）。")
+    print("网络闸门已暂停：过滤器全删了，Claude 不受闸门限制，重启电脑也不会自己恢复。")
+    print(f'恢复：python "{INSTALL_DIR / "gate.py"}" resume')
+    return 0
+
+
+def uninstall() -> int:
     _stop_task()
     _run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"])
-    time.sleep(1)
-    with wfp.Engine() as engine:
-        engine.delete_all()
+    _clear_filters_after_watcher_exits()
     for folder in (INSTALL_DIR, STATE_DIR):
         shutil.rmtree(folder, ignore_errors=True)
     print("网络闸门已卸载：过滤器、计划任务和文件都删了，Claude 恢复原样。")
@@ -215,7 +250,7 @@ def status() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="claude-antiban 网络闸门（Windows）")
-    parser.add_argument("command", choices=("install", "status", "uninstall", "run"))
+    parser.add_argument("command", choices=("install", "status", "pause", "resume", "uninstall", "run"))
     parser.add_argument("--output", help=argparse.SUPPRESS)
     parser.add_argument("--user", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -240,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"弹出的管理员窗口用的是另一个账户（{current_user()}），闸门要装在 {args.user} 上。"
               "请用管理员账户登录 Windows 后再装。")
         return 2
-    return install() if args.command == "install" else uninstall()
+    actions = {"install": install, "resume": lambda: install(copy=False), "pause": pause, "uninstall": uninstall}
+    return actions[args.command]()
 
 
 if __name__ == "__main__":

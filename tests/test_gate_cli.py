@@ -85,6 +85,68 @@ def test_status_stale_or_stopped_means_watcher_is_down():
         assert "没在运行" in text and "一直断网" in text
 
 
+def test_status_paused_is_not_reported_as_broken():
+    paused = {"safe": False, "paused": True, "reasons": [], "updated": NOW - 86400}
+    text = "\n".join(gate.status_lines(paused, True, NOW, None))
+    assert "已暂停" in text and "resume" in text
+    assert "一直断网" not in text
+
+
+class FakeEngine:
+    def __init__(self, events):
+        self.events = events
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def delete_all(self):
+        self.events.append("delete_all")
+
+
+@pytest.fixture
+def recorded(monkeypatch):
+    import service
+    import wfp
+
+    events, states = [], []
+    monkeypatch.setattr(gate, "_run", lambda args: events.append(" ".join(args[1:2] + args[-1:])) or
+                        subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(wfp, "Engine", lambda: FakeEngine(events))
+    monkeypatch.setattr(service, "single_instance", lambda: events.append("wait for watcher") or 7)
+    monkeypatch.setattr(service, "release_instance", lambda handle: events.append(f"release {handle}"))
+    monkeypatch.setattr(service, "write_state", lambda state, *a: states.append(state))
+    monkeypatch.setattr(gate.shutil, "rmtree", lambda *a, **k: events.append("rmtree"))
+    return events, states
+
+
+def test_pause_waits_for_the_watcher_to_exit_before_deleting_filters(recorded):
+    events, states = recorded
+    assert gate.pause() == 0
+    assert events == ["/End claude-antiban-gate", "/Change /DISABLE", "wait for watcher", "delete_all", "release 7"]
+    assert states[-1]["paused"] is True and states[-1]["safe"] is False
+
+
+def test_uninstall_waits_for_the_watcher_to_exit_before_deleting_filters(recorded):
+    events, _ = recorded
+    assert gate.uninstall() == 0
+    assert events[:5] == ["/End claude-antiban-gate", "/Delete /F", "wait for watcher", "delete_all", "release 7"]
+
+
+def test_pause_and_resume_need_admin_and_resume_does_not_copy(monkeypatch):
+    import wfp
+
+    calls = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(wfp, "is_admin", lambda: True)
+    monkeypatch.setattr(gate, "install", lambda copy=True: calls.append(("install", copy)) or 0)
+    monkeypatch.setattr(gate, "pause", lambda: calls.append(("pause",)) or 0)
+    assert gate.main(["pause"]) == 0 and gate.main(["resume"]) == 0
+    assert calls == [("pause",), ("install", False)]
+
+
 def test_status_warns_about_npm_install():
     text = "\n".join(gate.status_lines(None, False, NOW, r"C:\npm\claude.cmd"))
     assert "npm" in text and "node.exe" in text

@@ -72,13 +72,6 @@ def hold_mutex(name: str, seconds: float) -> subprocess.Popen:
     return holder
 
 
-def close(handle) -> None:
-    import ctypes
-
-    kernel32 = ctypes.WinDLL("kernel32")
-    kernel32.ReleaseMutex(ctypes.c_void_p(handle))
-    kernel32.CloseHandle(ctypes.c_void_p(handle))
-
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_single_instance_waits_for_the_previous_one_to_exit():
@@ -86,14 +79,14 @@ def test_single_instance_waits_for_the_previous_one_to_exit():
     name = f"Local\\claude-antiban-gate-test-{uuid.uuid4()}"
     holder = hold_mutex(name, 1)
     started = time.monotonic()
-    handle = sv._single_instance(name, wait=10)
+    handle = sv.single_instance(name, wait=10)
     try:
         assert handle is not None
         assert time.monotonic() - started > 0.3
     finally:
         holder.wait(5)
         if handle:
-            close(handle)
+            sv.release_instance(handle)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
@@ -101,7 +94,7 @@ def test_single_instance_gives_up_while_another_keeps_running():
     name = f"Local\\claude-antiban-gate-test-{uuid.uuid4()}"
     holder = hold_mutex(name, 30)
     try:
-        assert sv._single_instance(name, wait=0.3) is None
+        assert sv.single_instance(name, wait=0.3) is None
     finally:
         holder.kill()
         holder.wait(5)

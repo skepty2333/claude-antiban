@@ -154,9 +154,12 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
 **网络闸门（第 13 步，可选，只支持 Windows + Clash Verge）**：用 WFP 让 Claude 的程序只能连本机的 Clash；后台程序每 0.5 秒读一次 Clash 的控制接口，直连模式、Claude 的组落在 DIRECT、出口在受限地区、Clash 没在运行时撤掉放行，Claude 立刻断网，并弹通知说明原因。后台程序出故障时同样是断网。agent 运行的 curl、git、pip 不受影响。设计和已知限制见 `docs/gate-design.md`。
 
 1. 前提：第 10 步"严重"为 0，`clash_verge.py verify` 为 [OK]（闸门要求 `PROCESS-NAME,claude.exe` 规则已加载）。Claude Code 必须是原生安装；`gate.py status` 会提示 npm 装的。
-2. 用大白话讲清：它防什么（自己忘了切回直连、Clash 没开时 Claude 直连）、代价（连不了局域网地址，开机后要等几秒才联网）、怎么卸。**安装时 Claude 会先断网几秒，等后台程序确认安全才恢复；如果你就是 Claude，你也会断。** 所以装之前先把这两条命令原样给用户，告诉他 Claude 连不上时自己在 PowerShell 里运行：
+2. 用大白话讲清：它防什么（自己忘了切回直连、Clash 没开时 Claude 直连）、代价（连不了局域网地址，开机后要等几秒才联网）、怎么卸。**安装时 Claude 会先断网几秒，等后台程序确认安全才恢复；如果你就是 Claude，你也会断。** 所以装之前先把这几条命令原样给用户，告诉他 Claude 连不上时自己在 PowerShell 里运行：
    - 看原因：`python "C:\Program Files\claude-antiban-gate\gate.py" status`
+   - 暂停（确定网络没问题、闸门却一直断网时用；重启后仍是暂停）：把 `status` 换成 `pause`；恢复换成 `resume`
    - 卸载：`python "C:\Program Files\claude-antiban-gate\gate.py" uninstall`
+
+   用户想要点一下就能暂停的，在他指定的文件夹里建两个快捷方式，目标是 `cmd.exe`，参数 `/c ""<python.exe>" "C:\Program Files\claude-antiban-gate\gate.py" pause & pause"`（恢复的把 `pause` 换成 `resume`，结尾的 `& pause` 留着，让窗口停住给他看结果）。`<python.exe>` 用装闸门时的那个 Python。
 3. 用户同意后，提醒会弹管理员确认窗口，再运行 `python <skill>/scripts/gate/gate.py install`（它自己申请管理员权限）。输出里应有"现在安全"。显示断网的，按原因修：多半是规则没加载（`clash_verge.py apply`）或者组选了 DIRECT（请用户在 Clash 里改）。
 4. 不要为了演示去切直连模式、选 DIRECT 或退出 Clash：切换的那一瞬间最多有 0.5 秒的空档。闸门的判断逻辑有单元测试覆盖。
 
