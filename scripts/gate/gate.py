@@ -35,6 +35,9 @@ SHARED_MODULES = ("netchecks.py", "findings.py")
 STALE_AFTER = 10
 START_WAIT = 30
 POWERSHELL = cp.POWERSHELL
+# UAC 被取消时 Start-Process 报错；不接住的话 PowerShell 打出一段红字、退出码却是 0
+ELEVATE_SCRIPT = ("try { $p = Start-Process -FilePath $env:GATE_PY -ArgumentList $env:GATE_ARGS -Verb RunAs "
+                  "-Wait -PassThru -WindowStyle Hidden -ErrorAction Stop } catch { exit 1223 }; exit $p.ExitCode")
 
 
 def current_user() -> str:
@@ -123,10 +126,8 @@ def _relaunch_elevated(command: str) -> int:
     """用 UAC 以管理员身份重新跑一遍本命令，输出写到临时文件再打印出来。"""
     output = Path(tempfile.gettempdir()) / f"claude-antiban-gate-{command}-{os.getpid()}.txt"
     arguments = f'-I "{Path(__file__).resolve()}" {command} --output "{output}" --user "{current_user()}"'
-    script = ("$p = Start-Process -FilePath $env:GATE_PY -ArgumentList $env:GATE_ARGS -Verb RunAs -Wait "
-              "-PassThru -WindowStyle Hidden; exit $p.ExitCode")
     env = {**os.environ, "GATE_PY": sys.executable, "GATE_ARGS": arguments}
-    result = subprocess.run([POWERSHELL, "-NoProfile", "-Command", script], env=env)
+    result = subprocess.run([POWERSHELL, "-NoProfile", "-Command", ELEVATE_SCRIPT], env=env)
     if output.exists():
         print(output.read_text(encoding="utf-8"), end="")
         output.unlink()

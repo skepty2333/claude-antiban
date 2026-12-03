@@ -1,9 +1,13 @@
 """网络闸门的命令：计划任务、复制清单、状态文字。"""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "gate"))
 import gate  # noqa: E402
@@ -102,6 +106,16 @@ def test_run_under_pythonw_has_no_stdout(monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(service, "main", lambda: 0)
     assert gate.main(["run"]) == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_elevation_failure_is_not_reported_as_success():
+    # 程序不存在时 Start-Process 直接报错，不会弹 UAC；和 UAC 被取消走的是同一条路
+    env = {**os.environ, "GATE_PY": r"C:\nonexistent\gate-test.exe", "GATE_ARGS": "status"}
+    result = subprocess.run([gate.POWERSHELL, "-NoProfile", "-Command", gate.ELEVATE_SCRIPT], env=env,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode != 0
+    assert result.stderr.strip() == ""
 
 
 def test_non_windows_is_refused(monkeypatch, capsys):
