@@ -319,8 +319,8 @@ class Engine:
         return ours
 
     def remove_app(self, app: str) -> None:
-        """删掉某个程序的全部过滤器（它已经不在了）。"""
-        self.delete_ids([o.id for o in self.list_ours() if o.app.lower() == app.lower()])
+        """删掉某个程序的阻止过滤器（它已经不在了）。放行过滤器归后台程序的动态会话管。"""
+        self.delete_ids([o.id for o in self.list_ours() if o.persistent and o.app.lower() == app.lower()])
 
     def delete_all(self) -> None:
         """卸载：删掉闸门的全部过滤器、子层和提供者。"""
