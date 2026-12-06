@@ -10,7 +10,6 @@ import ctypes
 import json
 import logging
 import os
-import struct
 import subprocess
 import sys
 import tempfile
@@ -20,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import gate
+import tray_icon
 from watcher import PENDING
 
 TIP_MAX = 127  # NOTIFYICONDATAW.szTip 是 128 个字符，含结尾的 0
@@ -32,8 +32,6 @@ RUN_VALUE = "claude-antiban-gate-tray"
 LOG_FILE = gate.STATE_DIR / "gate.log"
 TRAY_LOG = Path(tempfile.gettempdir()) / "claude-antiban-gate-tray.log"
 
-COLOURS = {"ok": (0x2E, 0xA0, 0x43), "pending": (0xE0, 0xA0, 0x10), "cut": (0xD9, 0x3A, 0x3A),
-           "down": (0xD9, 0x3A, 0x3A), "paused": (0x8C, 0x8C, 0x8C)}
 HEADLINES = {
     "ok": "闸门放行中：Claude 只能经 Clash 联网。",
     "pending": "闸门正在确认出口国家，确认前 Claude 暂时断网。",
@@ -103,24 +101,6 @@ def autostart_command(pythonw: str, script: Path) -> str:
 def gate_command_line(python: str, script: Path, command: str) -> str:
     """和桌面快捷方式一样：开一个窗口跑 gate.py，结束后按任意键关掉，好看清结果。"""
     return f'cmd.exe /c ""{python}" "{script}" {command} & pause"'
-
-
-def icon_resource(size: int, rgb: tuple[int, int, int]) -> bytes:
-    """32 位图标资源（给 CreateIconFromResourceEx）：实心圆，边缘抗锯齿，外圈略深。"""
-    red, green, blue = rgb
-    centre, radius = size / 2, size * 0.42
-    rows = []
-    for y in range(size):  # 图标位图从下往上存，圆是对称的，不用翻
-        row = bytearray()
-        for x in range(size):
-            d = ((x + 0.5 - centre) ** 2 + (y + 0.5 - centre) ** 2) ** 0.5
-            alpha = max(0.0, min(1.0, radius - d + 0.5))
-            shade = 0.75 if d > radius - 1.2 else 1.0
-            row += bytes((int(blue * shade), int(green * shade), int(red * shade), round(alpha * 255)))
-        rows.append(bytes(row))
-    header = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, 0, 0, 0, 0, 0)
-    mask = bytes(((size + 31) // 32) * 4 * size)  # 有 alpha 通道时 AND 掩码全 0
-    return header + b"".join(rows) + mask
 
 
 def set_autostart(command: str | None) -> None:
@@ -250,7 +230,7 @@ class Tray:
 
     def _icon(self, level: str) -> int:
         if level not in self.icons:
-            data = icon_resource(self.size, COLOURS[level])
+            data = tray_icon.icon_resource(self.size, level)
             self.icons[level] = self.user32.CreateIconFromResourceEx(data, len(data), True, 0x00030000,
                                                                      self.size, self.size, 0)
         return self.icons[level]

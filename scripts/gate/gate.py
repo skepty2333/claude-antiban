@@ -34,7 +34,7 @@ STATE_DIR = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "claude-ant
 STATE_FILE = STATE_DIR / "state.json"
 TASK_NAME = "claude-antiban-gate"
 GATE_MODULES = ("verdict.py", "clash_api.py", "claude_paths.py", "wfp.py", "watcher.py", "service.py", "gate.py",
-                "tray.py")
+                "tray.py", "tray_icon.py")
 SHARED_MODULES = ("netchecks.py", "findings.py")
 STALE_AFTER = 10
 START_WAIT = 30
