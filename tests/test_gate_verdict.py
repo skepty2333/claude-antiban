@@ -169,3 +169,47 @@ def test_any_rule_pointing_to_a_node_or_reject_is_fine():
 def test_disabled_rules_are_ignored():
     disabled = {**rule("GeoSite", "cn", "DIRECT"), "extra": {"disabled": True}}
     assert evaluate_with_first(disabled).safe
+
+
+# ---------------------------------------------------------------- 会自己切换的分组、进程识别
+
+def test_url_test_group_with_a_direct_member_is_unsafe_even_while_on_a_node():
+    # url-test 会自己切到延迟最低的成员，DIRECT 的延迟通常最低
+    p = proxies(**{"♻️ 自动选择": {"type": "URLTest", "now": NODE, "all": [NODE, "DIRECT"]},
+                   "🚀 节点选择": {"type": "Selector", "now": "♻️ 自动选择", "all": ["♻️ 自动选择", NODE]}})
+    route = vd.resolve("🐟 漏网之鱼", p)
+    assert not route.ok and "自动切换" in route.reason and "「DIRECT」" in route.reason
+
+
+def test_auto_switching_group_off_the_selected_path_does_not_matter():
+    p = proxies(**{"♻️ 自动选择": {"type": "URLTest", "now": NODE, "all": [NODE, "DIRECT"]}})
+    assert vd.resolve("🐟 漏网之鱼", p).ok  # 「🚀 节点选择」直接选了节点，没走自动选择
+
+
+def test_fallback_group_with_a_member_that_goes_direct_is_unsafe():
+    p = proxies(**{"兜底": {"type": "Fallback", "now": NODE, "all": [NODE, "🎯 全球直连"]}})
+    assert not vd.resolve("兜底", p).ok
+
+
+def test_auto_switching_group_of_nodes_and_reject_is_fine():
+    p = proxies(**{"♻️ 自动选择": {"type": "URLTest", "now": NODE, "all": [NODE, "备用", "REJECT"]}})
+    assert vd.resolve("♻️ 自动选择", p).ok
+
+
+def test_manual_selector_that_merely_offers_direct_is_fine_until_it_is_chosen():
+    assert vd.resolve("🚀 节点选择", PROXIES).ok  # 选项里有 DIRECT，但当前选的是节点
+
+
+def test_process_rules_never_match_when_clash_does_not_look_up_processes():
+    result = vd.evaluate({"mode": "rule", "find-process-mode": "off"}, RULES, PROXIES)
+    assert not result.safe and "find-process-mode" in result.reasons[0]
+
+
+def test_process_lookup_strict_or_always_is_fine():
+    for value in ("strict", "always", None):
+        assert vd.evaluate({"mode": "rule", "find-process-mode": value}, RULES, PROXIES).safe
+
+
+def test_global_mode_does_not_need_process_lookup():
+    p = proxies(GLOBAL={"type": "Selector", "now": NODE, "all": ["DIRECT", NODE]})
+    assert vd.evaluate({"mode": "global", "find-process-mode": "off"}, RULES, p).safe

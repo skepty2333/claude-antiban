@@ -2,7 +2,8 @@
 
 输入是 mihomo 控制接口 /configs、/rules、/proxies 的原样数据，纯计算，不联网。
 起点：规则模式下是 Claude 进程规则指向的组，全局模式下是 GLOBAL，直连模式直接算不安全。
-然后顺着各组当前选中的项（now）往下找，最后必须落在真节点上。
+然后顺着各组当前选中的项（now）往下找，最后必须落在真节点上。会自己切换的组（url-test、fallback）
+还要看全部成员：有一个会直连就算不安全。规则模式下 Clash 关了进程识别，进程规则不生效，也算不安全。
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ CLAUDE_PROCESS = "claude.exe"
 LEAK_TYPES = {"direct", "compatible", "pass", "passrule"}
 BLOCK_TYPES = {"reject", "rejectdrop"}
 FOLLOW_TYPES = {"selector", "urltest", "fallback"}
+AUTO_TYPES = {"urltest", "fallback"}  # 不用人操作，自己就会换选中项
 EVERY_TYPES = {"loadbalance", "relay"}  # 这两种会用到全部成员
 DOMAIN_TYPES = {"domain", "domainsuffix", "domainkeyword", "domainregex", "domainwildcard"}
 IP_TYPES = {"ipcidr", "ipcidr6"}
@@ -57,6 +59,21 @@ def _resolve_members(name: str, members: Sequence[str], proxies: Mapping[str, An
     return Route(True, chain, tuple(dict.fromkeys(nodes)))
 
 
+def _auto_member_leak(name: str, members: Sequence[str], proxies: Mapping[str, Any],
+                      chain: tuple[str, ...]) -> Route | None:
+    """url-test、fallback 会自己切换：成员里只要有一个会直连，就可能在没人操作时切过去。"""
+    for member in members:
+        route = resolve(member, proxies, chain)
+        if route.ok:
+            continue
+        last = proxies.get(route.chain[-1])
+        if isinstance(last, Mapping) and str(last.get("type") or "").lower() in LEAK_TYPES:
+            return Route(False, route.chain,
+                         reason=f"自动切换的代理组「{name}」包含会直连的成员「{member}」，可能自动切换为直连")
+        return route
+    return None
+
+
 def resolve(name: str, proxies: Mapping[str, Any], seen: tuple[str, ...] = ()) -> Route:
     """从 name 顺着各组当前选中的项往下找，直到真节点、拒绝或直连。"""
     chain = (*seen, name)
@@ -71,6 +88,10 @@ def resolve(name: str, proxies: Mapping[str, Any], seen: tuple[str, ...] = ()) -
     if kind in BLOCK_TYPES:
         return Route(True, chain)
     if kind in FOLLOW_TYPES:
+        if kind in AUTO_TYPES:
+            leak = _auto_member_leak(name, [str(m) for m in item.get("all") or []], proxies, chain)
+            if leak:
+                return leak
         now = item.get("now")
         if not now:
             return Route(False, chain, reason=f"代理组「{name}」未选择任何节点")
@@ -150,7 +171,11 @@ def start_group(mode: str, rules: Sequence[Mapping[str, Any]],
 def evaluate(configs: Mapping[str, Any], rules: Sequence[Mapping[str, Any]],
              proxies: Mapping[str, Any]) -> Verdict:
     """不看出口国家时，Claude 的连接是否只会经节点出去。"""
-    start, problems = start_group(str(configs.get("mode") or ""), rules, proxies)
+    mode = str(configs.get("mode") or "").lower()
+    if mode == "rule" and str(configs.get("find-process-mode") or "").lower() == "off":
+        return Verdict(False, ("Clash 已关闭进程识别（find-process-mode: off），PROCESS-NAME 规则不会生效，"
+                               "Claude 的连接会落到后面的规则",))
+    start, problems = start_group(mode, rules, proxies)
     if problems or not start:
         return Verdict(False, problems, start=start)
     route = resolve(start, proxies)
