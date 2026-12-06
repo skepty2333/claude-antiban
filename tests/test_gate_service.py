@@ -21,7 +21,7 @@ def test_with_timeout_returns_raises_and_times_out():
     assert sv.with_timeout(lambda: 42, 1) == 42
     with pytest.raises(ValueError):
         sv.with_timeout(lambda: (_ for _ in ()).throw(ValueError("boom")), 1)
-    with pytest.raises(TimeoutError, match="没有回应"):
+    with pytest.raises(TimeoutError, match="无响应"):
         sv.with_timeout(lambda: time.sleep(2), 0.1)
 
 

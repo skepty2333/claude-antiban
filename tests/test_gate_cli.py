@@ -66,23 +66,23 @@ def state(**changes) -> dict:
 
 def test_status_not_installed():
     lines = gate.status_lines(None, False, NOW, None)
-    assert lines == ["网络闸门：没装。这是可选的 Windows 加固，见 README 的「网络闸门」一节。"]
+    assert lines == ["网络闸门：未安装。此功能为可选的 Windows 加固措施，详见 README「网络闸门」一节。"]
 
 
 def test_status_safe_lists_paths():
     text = "\n".join(gate.status_lines(state(), True, NOW, None))
-    assert "现在安全" in text and "美国 主线" in text and "US" in text and r"C:\a\claude.exe" in text
+    assert "已放行" in text and "美国 主线" in text and "US" in text and r"C:\a\claude.exe" in text
 
 
 def test_status_unsafe_shows_reasons():
     text = "\n".join(gate.status_lines(state(safe=False, reasons=["Clash 是直连模式"]), True, NOW, None))
-    assert "断网：Clash 是直连模式" in text
+    assert "原因：Clash 是直连模式" in text
 
 
 def test_status_stale_or_stopped_means_watcher_is_down():
     for broken in (state(updated=NOW - 60), state(stopped=True), None, {"safe": True}):
         text = "\n".join(gate.status_lines(broken, True, NOW, None))
-        assert "没在运行" in text and "一直断网" in text
+        assert "未运行" in text and "阻断" in text
 
 
 def test_status_paused_is_not_reported_as_broken():
@@ -208,7 +208,7 @@ def test_settled_waits_for_a_fresh_definite_answer():
     started = NOW - 5
     assert not gate.settled(None, started)
     assert not gate.settled(state(updated=started - 1), started)
-    assert not gate.settled(state(safe=False, reasons=["正在确认出口国家"]), started)
+    assert not gate.settled(state(safe=False, reasons=["正在确认出口地区"]), started)
     assert gate.settled(state(safe=False, reasons=["Clash 是直连模式"]), started)
     assert gate.settled(state(), started)
 
@@ -235,4 +235,4 @@ def test_elevation_failure_is_not_reported_as_success():
 def test_non_windows_is_refused(monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "linux")
     assert gate.main(["status"]) == 2
-    assert "只支持 Windows" in capsys.readouterr().out
+    assert "仅支持 Windows" in capsys.readouterr().out

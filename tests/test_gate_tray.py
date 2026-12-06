@@ -24,18 +24,18 @@ def test_safe_is_green_and_says_the_gate_is_not_what_blocks_claude():
     v = tray.view(state(), NOW)
     assert v.level == "ok"
     assert "放行" in v.tip and "US" in v.tip
-    assert "不在闸门" in v.detail
+    assert "未拦截" in v.detail
 
 
 def test_unsafe_is_red_and_names_the_reason():
     v = tray.view(state(safe=False, reasons=["Clash 是直连模式"]), NOW)
     assert v.level == "cut"
     assert "Clash 是直连模式" in v.tip
-    assert "是闸门拦的" in v.detail and "别的程序不受影响" in v.detail
+    assert "已阻断" in v.detail and "其他程序不受影响" in v.detail
 
 
 def test_checking_exit_country_is_its_own_state():
-    v = tray.view(state(safe=False, reasons=["正在确认出口国家"]), NOW)
+    v = tray.view(state(safe=False, reasons=["正在确认出口地区"]), NOW)
     assert v.level == "pending"
 
 

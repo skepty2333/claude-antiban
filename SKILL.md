@@ -109,7 +109,7 @@ Claude 能看到的只有两样东西：发往它服务器的连接，和浏览�
 | 10 | 完整检测，和起点对比 | 你；用户别关检测页 | `python <skill>/scripts/selfcheck.py --browser <同第 2 步>`；两个浏览器都设的，`--browser A --also B` 和 `--browser B --also A` 各跑一次 | "严重"为 0，主要项 [OK]。把起点和现在的 fuck-claude 分数、各项变化列给用户看 |
 | 11 | 登录 | 用户 | 交接 D（用户还没有账号，就停在这里等） | 用户回复登录好了 |
 | 12 | Claude Code（需要的话） | 你 | 按 Anthropic 官方文档安装，Windows 先装 Git for Windows | `Get-Command claude` 找得到。不要运行 `claude` 来测试 |
-| 13 | 网络闸门（可选，Windows + Clash Verge） | 你；用户点「是」 | 见下面「网络闸门」 | `gate.py status` 显示"现在安全"，列出的 Claude 程序齐全 |
+| 13 | 网络闸门（可选，Windows + Clash Verge） | 你；用户点「是」 | 见下面「网络闸门」 | `gate.py status` 显示"已放行"，列出的 Claude 程序齐全 |
 
 **用 v2rayN 的**：status 会报"没找到 Clash Verge"。交接 A、C 时让用户看 SETUP 附录 A，开关也请他照附录 A 自己设，路由选「全局」（v2rayN 做不了专用浏览器的进程规则）；第 4 步和第 8 步里的 `apply` 跳过；端口是 v2rayN 左下角 `mixed:` 后面的数字（默认 10808）。
 
@@ -162,7 +162,7 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
    再告诉他任务栏右下角会多一个小盾牌（`install` 写进 HKCU 的 Run 键 `claude-antiban-gate-tray`，登录时以普通权限启动，`uninstall` 会删掉）：绿 ✓ = 闸门放行，Claude 连不上就不是闸门的事；黄 ⋯ = 正在确认出口国家；红 ✕ = 闸门断了 Claude 的网，悬停看原因；红 ! = 后台程序没在运行；灰 ‖ = 已暂停。左键看详情，右键暂停/恢复、打开日志。可能收在「^」里，让他拖到外面。
 
    用户想要点一下就能暂停的，在他指定的文件夹里建两个快捷方式，目标是 `cmd.exe`，参数 `/c ""<python.exe>" "C:\Program Files\claude-antiban-gate\gate.py" pause & pause"`（恢复的把 `pause` 换成 `resume`，结尾的 `& pause` 留着，让窗口停住给他看结果）。`<python.exe>` 用装闸门时的那个 Python。
-3. 用户同意后，提醒会弹管理员确认窗口，再运行 `python <skill>/scripts/gate/gate.py install`（它自己申请管理员权限）。输出里应有"现在安全"。显示断网的，按原因修：多半是规则没加载（`clash_verge.py apply`）或者组选了 DIRECT（请用户在 Clash 里改）。
+3. 用户同意后，提醒会弹管理员确认窗口，再运行 `python <skill>/scripts/gate/gate.py install`（它自己申请管理员权限）。输出里应有"已放行"。显示"已阻断"的，按原因修：多半是规则没加载（`clash_verge.py apply`）或者组选了 DIRECT（请用户在 Clash 里改）。
 4. 不要为了演示去切直连模式、选 DIRECT 或退出 Clash：切换的那一瞬间最多有 0.5 秒的空档。闸门的判断逻辑有单元测试覆盖。
 
 ## 体检流程

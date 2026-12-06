@@ -19,7 +19,7 @@ RESCAN = 60
 EXIT_RECHECK = 300
 EXIT_RETRY = 15
 HEARTBEAT = 5
-PENDING = "正在确认出口国家"
+PENDING = "正在确认出口地区"
 
 
 class Filters(Protocol):
@@ -132,11 +132,11 @@ class Watcher:
         if ex.country is None:
             if idle and now - ex.at >= EXIT_RETRY:
                 self._start_exit_check(nodes, proxy)
-            return f"查不到出口国家（{EXIT_RETRY} 秒后重试）"
+            return f"无法确认出口地区，{EXIT_RETRY} 秒后重试"
         if idle and now - ex.at >= EXIT_RECHECK:
             self._start_exit_check(nodes, proxy)  # 复查期间沿用上次的结果
         if ex.country.upper() in RESTRICTED:
-            return f"出口在 {ex.country.upper()}，Claude 不支持这个地区"
+            return f"出口地区为 {ex.country.upper()}，不在 Claude 的服务范围内"
         return None
 
     # -------------------------------------------------------------- 判断和执行
@@ -145,11 +145,11 @@ class Watcher:
         try:
             verdict, proxy = self.deps.check()
         except Exception as exc:  # noqa: BLE001 - 读不到就是不安全
-            return False, (f"读不到 Clash 的状态：{exc}",)
+            return False, (f"无法读取 Clash 状态：{exc}",)
         if not verdict.safe:
-            return False, verdict.reasons or ("Clash 的状态不安全",)
+            return False, verdict.reasons or ("Clash 状态不满足安全条件",)
         if not proxy:
-            return False, ("Clash 没有开代理端口",)
+            return False, ("Clash 未开启代理端口",)
         problem = self._exit_problem(verdict.nodes, proxy, now)
         return (False, (problem,)) if problem else (True, ())
 
@@ -165,11 +165,11 @@ class Watcher:
     def _announce(self, safe: bool, reasons: tuple[str, ...]) -> None:
         if safe:
             if self._announced_cut:
-                self.deps.notify("Claude 已恢复联网", "Clash 恢复正常，Claude 又能经代理联网了。")
+                self.deps.notify("Claude 网络已恢复", "Clash 状态已恢复正常，Claude 可经由代理联网。")
             self._announced_cut = False
             return
         if reasons and not reasons[0].startswith(PENDING):
-            self.deps.notify("Claude 已断网", reasons[0])
+            self.deps.notify("Claude 网络已阻断", reasons[0])
             self._announced_cut = True
 
     def _report(self, safe: bool, reasons: tuple[str, ...], nodes: tuple[str, ...], now: float) -> None:
@@ -205,4 +205,4 @@ def safe_tick(watcher: Watcher, now: float) -> None:
     try:
         watcher.tick(now)
     except Exception as exc:  # noqa: BLE001
-        watcher.fail_closed(f"闸门出错，Claude 先断网：{exc}", now)
+        watcher.fail_closed(f"闸门内部错误，已阻断 Claude 的网络连接：{exc}", now)

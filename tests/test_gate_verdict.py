@@ -75,9 +75,9 @@ def test_load_balance_needs_every_member_safe():
 
 
 def test_missing_name_and_cycle_are_unsafe():
-    assert "找不到" in vd.resolve("没有这个组", PROXIES).reason
+    assert "不存在" in vd.resolve("没有这个组", PROXIES).reason
     loop = {"A": {"type": "Selector", "now": "B"}, "B": {"type": "Selector", "now": "A"}}
-    assert "环" in vd.resolve("A", loop).reason
+    assert "循环引用" in vd.resolve("A", loop).reason
 
 
 def test_selector_without_choice_is_unsafe():

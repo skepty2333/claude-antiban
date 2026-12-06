@@ -189,7 +189,7 @@ def test_exit_lookup_failure_cuts_and_retries_later():
     watcher.tick(0.0)
     world.submit.finish_all()
     watcher.tick(0.5)
-    assert world.filters.allowed == {} and "查不到" in world.states[-1]["reasons"][0]
+    assert world.filters.allowed == {} and "无法确认出口地区" in world.states[-1]["reasons"][0]
     watcher.tick(5.0)
     assert world.submit.pending == []  # 15 秒内不重试
     world.country = "US"
@@ -238,7 +238,7 @@ def test_clash_read_failure_is_unsafe():
     watcher = started(world)
     world.reading = TimeoutError("控制接口 2 秒没回应")
     watcher.tick(1.5)
-    assert world.filters.allowed == {} and "读不到 Clash" in world.states[-1]["reasons"][0]
+    assert world.filters.allowed == {} and "无法读取 Clash" in world.states[-1]["reasons"][0]
 
 
 def test_no_proxy_port_is_unsafe():

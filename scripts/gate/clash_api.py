@@ -94,7 +94,7 @@ def proxy_url(configs: Mapping[str, Any]) -> str | None:
 
 def _split(data: bytes) -> tuple[bytes, bytes]:
     if b"\r\n\r\n" not in data:
-        raise ClashError("控制接口的回应不完整")
+        raise ClashError("控制接口返回的数据不完整")
     head, body = data.split(b"\r\n\r\n", 1)
     return head, body
 
@@ -134,7 +134,7 @@ def parse_response(data: bytes) -> Any:
     head, body = _split(data)
     status = head.split(b"\r\n", 1)[0].split()
     if len(status) < 2 or status[1] != b"200":
-        raise ClashError(f"控制接口回应 {b' '.join(status[1:]).decode('latin-1') or '（空）'}")
+        raise ClashError(f"控制接口返回 {b' '.join(status[1:]).decode('latin-1') or '（空）'}")
     if _chunked(head):
         body = _dechunk(body)
     else:
@@ -143,7 +143,7 @@ def parse_response(data: bytes) -> Any:
     try:
         return json.loads(body)
     except ValueError as exc:
-        raise ClashError(f"控制接口的回应不是 JSON：{exc}") from exc
+        raise ClashError(f"控制接口返回的数据不是 JSON：{exc}") from exc
 
 
 def _request(path: str, secret: str | None) -> bytes:
@@ -184,8 +184,8 @@ def get(ctrl: Controller, path: str) -> Any:
         if ctrl.tcp:
             return parse_response(_via_tcp(ctrl.tcp, request))
     except OSError as exc:
-        raise ClashError(f"连不上 Clash 的控制接口：{exc}") from exc
-    raise ClashError("找不到 Clash 的控制接口（Clash 没在运行？）")
+        raise ClashError(f"无法连接 Clash 控制接口：{exc}") from exc
+    raise ClashError("未找到 Clash 控制接口，Clash 可能未运行")
 
 
 def snapshot(ctrl: Controller) -> tuple[dict, list, dict]:
@@ -194,7 +194,7 @@ def snapshot(ctrl: Controller) -> tuple[dict, list, dict]:
     rules = get(ctrl, "/rules").get("rules") or []
     proxies = get(ctrl, "/proxies").get("proxies") or {}
     if not isinstance(configs, dict) or not isinstance(rules, list) or not isinstance(proxies, dict):
-        raise ClashError("控制接口的数据格式不对")
+        raise ClashError("控制接口返回的数据格式有误")
     return configs, rules, proxies
 
 
@@ -203,5 +203,5 @@ def current_controller(env: Mapping[str, str] = os.environ) -> tuple[Controller,
     try:
         runtime = runtime_path(env).read_text(encoding="utf-8")
     except OSError as exc:
-        raise ClashError(f"读不到 Clash Verge 的运行配置：{exc}") from exc
+        raise ClashError(f"无法读取 Clash Verge 运行配置：{exc}") from exc
     return find_controller(runtime, list_pipes()), runtime

@@ -98,28 +98,28 @@ def _age(state: dict, now: float) -> float | None:
 
 def status_lines(state: dict | None, installed: bool, now: float, npm: str | None) -> list[str]:
     if not installed:
-        lines = ["网络闸门：没装。这是可选的 Windows 加固，见 README 的「网络闸门」一节。"]
+        lines = ["网络闸门：未安装。此功能为可选的 Windows 加固措施，详见 README「网络闸门」一节。"]
     else:
         age = _age(state or {}, now)
         if state and state.get("paused"):
-            lines = ["网络闸门：已暂停。Claude 不受闸门限制，Clash 不安全时也照样联网。",
-                     f'  恢复：python "{INSTALL_DIR / "gate.py"}" resume']
+            lines = ["网络闸门：已暂停。闸门当前不限制 Claude 的网络连接。",
+                     f'恢复命令：python "{INSTALL_DIR / "gate.py"}" resume']
         elif state is None or age is None or age > STALE_AFTER or state.get("stopped"):
-            lines = ["网络闸门：已安装，但后台程序没在运行，Claude 现在一直断网。",
-                     "  重新运行 install 修复，或运行 uninstall 卸掉闸门。"]
+            lines = ["网络闸门：已安装，但后台程序未运行。Claude 的网络连接处于阻断状态。",
+                     "处理方法：重新运行 install；如需移除闸门，运行 uninstall。"]
         elif state.get("safe"):
             nodes = "、".join(state.get("nodes") or []) or "未知"
-            lines = [f"网络闸门：在运行。现在安全，Claude 只能经 Clash 联网（节点：{nodes}，"
-                     f"出口：{state.get('exit_country') or '未知'}）。"]
+            lines = ["网络闸门：运行中，已放行。Claude 仅可经由 Clash 代理联网。",
+                     f"当前节点：{nodes}", f"出口地区：{state.get('exit_country') or '未知'}"]
         else:
             reasons = "；".join(state.get("reasons") or []) or "原因未知"
-            lines = [f"网络闸门：在运行。Claude 现在断网：{reasons}"]
+            lines = ["网络闸门：运行中，已阻断 Claude 的网络连接。", f"原因：{reasons}"]
         paths = (state or {}).get("paths") or []
         if paths:
-            lines.append("管住的 Claude 程序：")
+            lines.append("受管程序：")
             lines += [f"  {p}" for p in paths]
     if npm:
-        lines.append(f"注意：`claude` 是 npm 装的（{npm}），它跑在 node.exe 里，闸门管不住。改用官方原生安装。")
+        lines.append(f"注意：claude 命令由 npm 安装（{npm}），运行于 node.exe 中，闸门无法管控。请改用官方原生安装版本。")
     return lines
 
 
@@ -139,7 +139,7 @@ def _relaunch_elevated(command: str) -> int:
         print(output.read_text(encoding="utf-8"), end="")
         output.unlink()
     elif result.returncode:
-        print("没拿到管理员权限（UAC 被取消了？），什么都没改。")
+        print("未获得管理员权限（UAC 可能已被取消），未做任何更改。")
     return result.returncode
 
 
@@ -165,18 +165,18 @@ def install(copy: bool = True) -> int:
         INSTALL_DIR.mkdir(parents=True, exist_ok=True)
         for source, name in copy_plan(HERE):
             shutil.copy2(source, INSTALL_DIR / name)
-        print(f"已复制到 {INSTALL_DIR}")
+        print(f"已复制到 {INSTALL_DIR}。")
     with wfp.Engine() as engine:  # 先把 Claude 全部拦上，后台程序确认安全后才放行
         engine.ensure_base()
         covered = block_all(engine, _current_paths())
-    print(f"已给 {len(covered)} 个 Claude 程序加上阻止过滤器")
+    print(f"已为 {len(covered)} 个 Claude 程序添加阻止规则。")
     pythonw = str(Path(sys.executable).with_name("pythonw.exe"))
     xml = Path(tempfile.gettempdir()) / f"{TASK_NAME}.xml"
     xml.write_text(task_xml(current_user(), pythonw, INSTALL_DIR / "gate.py"), encoding="utf-16")
     created = _run(["schtasks", "/Create", "/TN", TASK_NAME, "/XML", str(xml), "/F"])
     xml.unlink(missing_ok=True)
     if created.returncode:
-        print(f"计划任务没建成：{created.stderr.strip() or created.stdout.strip()}")
+        print(f"计划任务创建失败：{created.stderr.strip() or created.stdout.strip()}")
         return 1
     _enable_tray_autostart(pythonw)
     started = time.time()
@@ -190,7 +190,7 @@ def _enable_tray_autostart(pythonw: str) -> None:
     try:
         tray.set_autostart(tray.autostart_command(pythonw, INSTALL_DIR / "gate.py"))
     except OSError as exc:
-        print(f"托盘图标没设成开机启动（闸门本身不受影响）：{exc}")
+        print(f"托盘图标开机启动设置失败（不影响闸门本身）：{exc}")
 
 
 def _restart_tray() -> None:
@@ -251,9 +251,9 @@ def pause() -> int:
     exited = _clear_filters_after_watcher_exits()
     service.write_state({"safe": False, "paused": True, "reasons": [], "updated": time.time()}, STATE_FILE)
     if not exited:
-        print("注意：后台程序 20 秒内没退出，过滤器已删；还连不上就重启电脑（暂停状态重启后保持）。")
-    print("网络闸门已暂停：过滤器全删了，Claude 不受闸门限制，重启电脑也不会自己恢复。")
-    print(f'恢复：python "{INSTALL_DIR / "gate.py"}" resume')
+        print("注意：后台程序未在 20 秒内退出，过滤器已删除。如 Claude 仍无法联网，请重启电脑（暂停状态在重启后保持）。")
+    print("网络闸门已暂停：过滤器已全部删除，Claude 不再受闸门限制；重启后仍保持暂停。")
+    print(f'恢复命令：python "{INSTALL_DIR / "gate.py"}" resume')
     return 0
 
 
@@ -266,11 +266,11 @@ def uninstall() -> int:
     try:
         tray.set_autostart(None)
     except OSError as exc:
-        print(f"托盘图标的开机启动没删掉：{exc}")
+        print(f"托盘图标开机启动项删除失败：{exc}")
     tray.close_running()
     for folder in (INSTALL_DIR, STATE_DIR):
         shutil.rmtree(folder, ignore_errors=True)
-    print("网络闸门已卸载：过滤器、计划任务和文件都删了，Claude 恢复原样。")
+    print("网络闸门已卸载：过滤器、计划任务和安装文件均已删除。")
     return 0
 
 
@@ -289,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--user", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if sys.platform != "win32":
-        print("网络闸门只支持 Windows。")
+        print("网络闸门仅支持 Windows。")
         return 2
     if args.output:
         sys.stdout = open(args.output, "w", encoding="utf-8")  # noqa: SIM115 - 进程结束时关闭
@@ -305,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "tray":
         if wfp.is_admin():
-            print("托盘图标要在普通（非管理员）窗口里运行，否则任务栏发来的点击会被 Windows 挡掉。")
+            print("托盘图标须以普通（非管理员）权限运行，否则 Windows 会拦截任务栏发来的点击。")
             return 2
         import tray
 
@@ -316,8 +316,8 @@ def main(argv: list[str] | None = None) -> int:
             _restart_tray()
         return code
     if args.user and args.user.lower() != current_user().lower():
-        print(f"弹出的管理员窗口用的是另一个账户（{current_user()}），闸门要装在 {args.user} 上。"
-              "请用管理员账户登录 Windows 后再装。")
+        print(f"管理员确认窗口使用的是另一个账户（{current_user()}），闸门需安装在 {args.user} 上。"
+              "请以管理员账户登录 Windows 后重新安装。")
         return 2
     actions = {"install": install, "resume": lambda: install(copy=False), "pause": pause, "uninstall": uninstall}
     return actions[args.command]()

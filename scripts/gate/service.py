@@ -62,7 +62,7 @@ def with_timeout(fn: Callable[[], Any], seconds: float) -> Any:
     thread.start()
     thread.join(seconds)
     if thread.is_alive():
-        raise TimeoutError(f"Clash 的控制接口 {seconds:g} 秒没有回应")
+        raise TimeoutError(f"Clash 控制接口 {seconds:g} 秒内无响应")
     if "error" in box:
         raise box["error"]
     return box["value"]

@@ -47,7 +47,7 @@ def _shown(chain: Sequence[str]) -> str:
 def _resolve_members(name: str, members: Sequence[str], proxies: Mapping[str, Any],
                      chain: tuple[str, ...]) -> Route:
     if not members:
-        return Route(False, chain, reason=f"「{name}」里没有任何节点")
+        return Route(False, chain, reason=f"代理组「{name}」中没有可用节点")
     nodes: list[str] = []
     for member in members:
         route = resolve(member, proxies, chain)
@@ -61,19 +61,19 @@ def resolve(name: str, proxies: Mapping[str, Any], seen: tuple[str, ...] = ()) -
     """从 name 顺着各组当前选中的项往下找，直到真节点、拒绝或直连。"""
     chain = (*seen, name)
     if name in seen or len(chain) > MAX_DEPTH:
-        return Route(False, chain, reason=f"代理组绕成了环：{_shown(chain)}")
+        return Route(False, chain, reason=f"代理组存在循环引用：{_shown(chain)}")
     item = proxies.get(name)
     if not isinstance(item, Mapping):
-        return Route(False, chain, reason=f"Clash 里找不到「{name}」")
+        return Route(False, chain, reason=f"Clash 中不存在「{name}」")
     kind = str(item.get("type") or "").lower()
     if kind in LEAK_TYPES:
-        return Route(False, chain, reason=f"{_shown(chain)}：最后是直连")
+        return Route(False, chain, reason=f"{_shown(chain)}：最终为直连（DIRECT）")
     if kind in BLOCK_TYPES:
         return Route(True, chain)
     if kind in FOLLOW_TYPES:
         now = item.get("now")
         if not now:
-            return Route(False, chain, reason=f"「{name}」没有选中任何一项")
+            return Route(False, chain, reason=f"代理组「{name}」未选择任何节点")
         return resolve(str(now), proxies, chain)
     if kind in EVERY_TYPES:
         return _resolve_members(name, [str(m) for m in item.get("all") or []], proxies, chain)
@@ -116,8 +116,8 @@ def _risky(rule: Mapping[str, Any], position: int, proxies: Mapping[str, Any]) -
     if _cannot_catch_claude(kind, payload):
         return None
     index = rule.get("index", position)
-    return (f"第 {index} 条规则（{rule.get('type')},{rule.get('payload')} → {target}）排在 Claude 的进程规则前面，"
-            "Claude 的连接可能被它直连")
+    return (f"第 {index} 条规则（{rule.get('type')},{rule.get('payload')} → {target}）位于 Claude 进程规则之前，"
+            "可能导致 Claude 的连接直连")
 
 
 def _is_claude_rule(rule: Mapping[str, Any]) -> bool:
@@ -130,11 +130,11 @@ def start_group(mode: str, rules: Sequence[Mapping[str, Any]],
     """Claude 的流量从哪个组开始找；有问题时返回 (None 或组名, 原因)。"""
     mode = mode.lower()
     if mode == "direct":
-        return None, ("Clash 是直连模式",)
+        return None, ("Clash 处于直连模式",)
     if mode == "global":
         return "GLOBAL", ()
     if mode != "rule":
-        return None, (f"不认识的 Clash 模式：{mode or '（空）'}",)
+        return None, (f"无法识别的 Clash 模式：{mode or '（空）'}",)
     problems: list[str] = []
     for position, rule in enumerate(rules):
         if (rule.get("extra") or {}).get("disabled"):
@@ -144,7 +144,7 @@ def start_group(mode: str, rules: Sequence[Mapping[str, Any]],
         risk = _risky(rule, position, proxies)
         if risk:
             problems.append(risk)
-    return None, ("Clash 规则里没有 PROCESS-NAME,claude.exe：先运行 scripts/setup/clash_verge.py apply",)
+    return None, ("Clash 规则中缺少 PROCESS-NAME,claude.exe，请先运行 scripts/setup/clash_verge.py apply",)
 
 
 def evaluate(configs: Mapping[str, Any], rules: Sequence[Mapping[str, Any]],
@@ -157,5 +157,5 @@ def evaluate(configs: Mapping[str, Any], rules: Sequence[Mapping[str, Any]],
     if not route.ok:
         return Verdict(False, (route.reason or "判断不了",), start=start)
     if not route.nodes:
-        return Verdict(False, (f"{_shown(route.chain)}：最后是 REJECT，Claude 本来也连不上",), start=start)
+        return Verdict(False, (f"{_shown(route.chain)}：最终为 REJECT，Claude 的连接会被拒绝",), start=start)
     return Verdict(True, (), route.nodes, start)

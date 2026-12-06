@@ -1,4 +1,4 @@
-"""闸门的托盘图标：一眼看出 Claude 断网是不是闸门拦的。
+"""闸门的托盘图标：显示 Claude 的网络连接是否被闸门阻断。
 
 以普通权限运行（登录时由 HKCU\\...\\Run 启动，gate.py tray），只读 state.json，不碰过滤器。
 绿 = 闸门放行（Claude 连不上就不是闸门的事）；黄 = 正在确认出口国家；红 = 闸门断了 Claude 的网，
@@ -32,20 +32,14 @@ RUN_VALUE = "claude-antiban-gate-tray"
 LOG_FILE = gate.STATE_DIR / "gate.log"
 TRAY_LOG = Path(tempfile.gettempdir()) / "claude-antiban-gate-tray.log"
 
-HEADLINES = {
-    "ok": "闸门放行中：Claude 只能经 Clash 联网。",
-    "pending": "闸门正在确认出口国家，确认前 Claude 暂时断网。",
-    "cut": "闸门断了 Claude 的网。",
-    "down": "闸门的后台程序没在运行，Claude 一直断网。",
-    "paused": "闸门已暂停，不拦任何程序。",
-}
 HINTS = {
-    "ok": "闸门现在没拦 Claude。Claude 还是连不上的话，问题在 Clash 节点或网络本身，不在闸门。",
-    "pending": "通常几秒内就会放行；一直卡在这里，多半是节点连不上外网。",
-    "cut": "是闸门拦的：Clash 现在不安全，所以 Claude 被断网。闸门只管 Claude，浏览器等别的程序不受影响。"
-           "Clash 恢复正常后自动放行。确定没问题却一直断网，右键 → 暂停闸门。",
-    "down": "阻止规则还在，放行规则没了。右键 → 恢复闸门 重新启动；还不行就运行 gate.py uninstall。",
-    "paused": "右键 → 恢复闸门 重新打开。",
+    "ok": "说明：闸门当前未拦截 Claude。如 Claude 仍无法连接，请检查 Clash 节点或本机网络。",
+    "pending": "说明：闸门正在确认出口地区，确认完成前暂时阻断 Claude 的网络连接，通常在数秒内完成。",
+    "cut": "说明：Clash 当前状态不满足安全条件，闸门已阻断 Claude 的网络连接，其他程序不受影响。"
+           "条件恢复后将自动放行；如确认网络无异常，可在托盘菜单中选择“暂停闸门”。",
+    "down": "说明：阻断规则仍然生效，放行规则已失效。可在托盘菜单中选择“恢复闸门”重新启动后台程序；"
+            "如仍无法恢复，请运行 gate.py uninstall 移除闸门。",
+    "paused": "说明：可在托盘菜单中选择“恢复闸门”重新启用。",
 }
 
 
@@ -72,13 +66,13 @@ def _level(state: dict | None, now: float) -> str:
 def _tip(level: str, state: dict) -> str:
     reasons = state.get("reasons") or []
     second = {
-        "ok": f"经 Clash 联网，出口 {state.get('exit_country') or '未知'}",
-        "pending": "正在确认出口国家，Claude 暂时断网",
+        "ok": f"经由 Clash 代理，出口地区 {state.get('exit_country') or '未知'}",
+        "pending": "正在确认出口地区",
         "cut": str(reasons[0]) if reasons else "原因未知",
-        "down": "后台程序没在运行，Claude 一直断网",
-        "paused": "不拦 Claude",
+        "down": "后台程序未运行，网络连接已阻断",
+        "paused": "不限制 Claude 的网络连接",
     }[level]
-    title = {"ok": "放行", "pending": "确认中", "cut": "已断网", "down": "没在运行", "paused": "已暂停"}[level]
+    title = {"ok": "已放行", "pending": "正在确认", "cut": "已阻断", "down": "未运行", "paused": "已暂停"}[level]
     text = f"Claude 网络闸门：{title}\n{second}"
     return text if len(text) <= TIP_MAX else text[:TIP_MAX - 1] + "…"
 
@@ -86,7 +80,7 @@ def _tip(level: str, state: dict) -> str:
 def view(state: dict | None, now: float) -> View:
     level = _level(state, now)
     lines = gate.status_lines(state, True, now, None)
-    detail = f"{HEADLINES[level]}\n\n" + "\n".join(lines) + f"\n\n{HINTS[level]}"
+    detail = "\n".join(lines) + f"\n\n{HINTS[level]}"
     return View(level, _tip(level, state or {}), detail)
 
 
@@ -260,7 +254,7 @@ class Tray:
         menu = self.user32.CreatePopupMenu()
         toggle = "恢复闸门…" if toggle_command(self.view.level) == "resume" else "暂停闸门…"
         for item, text in ((MENU_DETAIL, "查看详情"), (MENU_LOG, "打开日志"), (0, None),
-                           (MENU_TOGGLE, toggle), (0, None), (MENU_QUIT, "隐藏图标（下次登录还会出现）")):
+                           (MENU_TOGGLE, toggle), (0, None), (MENU_QUIT, "隐藏图标（下次登录时重新显示）")):
             self.user32.AppendMenuW(menu, MF_SEPARATOR if text is None else MF_STRING, item, text)
         point = wt.POINT()
         self.user32.GetCursorPos(ctypes.byref(point))

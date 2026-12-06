@@ -49,7 +49,7 @@
 
 每 60 秒重新扫一遍安装位置：桌面端安装目录（`Get-AppxPackage`，较慢，所以只在这时调用）、`%APPDATA%\Claude\claude-code\*\*\claude.exe`、`~\.local\bin\claude.exe`、PATH 上的 `claude.exe`。已经不存在的路径删掉对应的过滤器。
 
-状态变化时：增删放行过滤器，弹一条 Windows 通知说明原因（"Clash 切到了直连模式，Claude 已断网"、"已恢复"），把状态写进 `%ProgramData%\claude-antiban-gate\state.json`（当前结论、原因、覆盖的路径、最近一次检查和出口查询的时间）。
+状态变化时：增删放行过滤器，弹一条 Windows 通知说明原因（"Claude 网络已阻断：Clash 处于直连模式"、"Claude 网络已恢复"），把状态写进 `%ProgramData%\claude-antiban-gate\state.json`（当前结论、原因、覆盖的路径、最近一次检查和出口查询的时间）。
 
 ## 命令
 
