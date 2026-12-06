@@ -40,7 +40,7 @@
 - 判断是否安全，条件全部满足才算安全：
   1. 接口能连上。
   2. 模式是规则或全局（直连模式不安全）。
-  3. 规则模式下，Clash 实际加载的规则里有 `PROCESS-NAME,claude.exe,<组>`，前面只有 REJECT 类的规则；全局模式下起点是 GLOBAL。
+  3. 规则模式下，Clash 实际加载的规则里有 `PROCESS-NAME,claude.exe,<组>`，前面只有 REJECT 类的规则、针对别的进程的规则和局域网地址规则；全局模式下起点是 GLOBAL。前面有任何直连的域名规则都算不安全：Claude 会访问哪些域名事先不知道（还有 Cloudflare 人机验证这类第三方），而 Clash 替 Claude 发出的直连在 Windows 网络层上是 Clash 自己的连接，分不出是替谁发的，只能在规则顺序上提前排除。规则模式下 Clash 关闭了进程识别（`find-process-mode: off`）也算不安全。会自己切换的组（url-test、fallback）只要有一个成员会直连就算不安全。
   4. 从起点顺着各组当前选中的项往下找（`/proxies` 的 `now`；负载均衡和链式组检查全部成员），最后是真节点或 REJECT。遇到 DIRECT、COMPATIBLE、PASS、找不到的名字、环路，都不安全。
   5. 出口国家不在受限名单（`findings.RESTRICTED`：CN、HK、MO、RU、BY、IR、KP、SY、CU）。
 - 列出正在运行的 `claude.exe` 的真实路径。新出现的路径马上补上阻止过滤器（不安全时只加阻止，安全时再加放行）。

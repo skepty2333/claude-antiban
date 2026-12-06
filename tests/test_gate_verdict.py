@@ -129,8 +129,15 @@ def evaluate_with_first(first: dict) -> vd.Verdict:
     return vd.evaluate({"mode": "rule"}, [first, CLAUDE], PROXIES)
 
 
-def test_own_server_domain_direct_before_claude_rule_is_fine():
-    assert evaluate_with_first(rule("Domain", "147-139-168-101.sslip.io", "DIRECT")).safe
+def test_any_domain_direct_before_claude_rule_is_unsafe():
+    # Claude 会访问哪些域名闸门不知道（比如 Cloudflare 的人机验证），只要排在前面就可能被截走
+    result = evaluate_with_first(rule("Domain", "147-139-168-101.sslip.io", "DIRECT", 0))
+    assert not result.safe and "第 0 条" in result.reasons[0]
+    assert not evaluate_with_first(rule("DomainSuffix", "cloudflare.com", "DIRECT")).safe
+
+
+def test_lan_geoip_direct_before_claude_rule_is_fine():
+    assert evaluate_with_first(rule("GeoIP", "LAN", "DIRECT")).safe
 
 
 def test_anthropic_domain_direct_before_claude_rule_is_unsafe():

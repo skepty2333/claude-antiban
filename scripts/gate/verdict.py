@@ -18,10 +18,8 @@ BLOCK_TYPES = {"reject", "rejectdrop"}
 FOLLOW_TYPES = {"selector", "urltest", "fallback"}
 AUTO_TYPES = {"urltest", "fallback"}  # 不用人操作，自己就会换选中项
 EVERY_TYPES = {"loadbalance", "relay"}  # 这两种会用到全部成员
-DOMAIN_TYPES = {"domain", "domainsuffix", "domainkeyword", "domainregex", "domainwildcard"}
 IP_TYPES = {"ipcidr", "ipcidr6"}
 PROCESS_TYPES = {"processname", "processpath"}
-ANTHROPIC_WORDS = ("claude", "anthropic")
 MAX_DEPTH = 20
 PROCESS_IN_PAYLOAD = re.compile(r"\(process(?:name|path),([^)]+)\)")
 
@@ -116,9 +114,13 @@ def _private_network(payload: str) -> bool:
 
 
 def _cannot_catch_claude(kind: str, payload: str) -> bool:
-    """这条直连规则不可能把 Claude 连 Anthropic 的流量直连出去。"""
-    if kind in DOMAIN_TYPES:
-        return not any(word in payload for word in ANTHROPIC_WORDS)
+    """这条直连规则不可能截走 Claude 的连接。
+
+    域名规则一律不算安全：Claude 会访问哪些域名闸门不知道（还有 Cloudflare 人机验证这类第三方），
+    排在 Claude 进程规则前面就可能把它的某条连接直连出去。只有针对别的进程、局域网地址的规则可以排在前面。
+    """
+    if kind == "geoip" and payload.split(",")[0].strip() == "lan":
+        return True
     if kind in IP_TYPES:
         return _private_network(payload)
     if kind in PROCESS_TYPES:
