@@ -109,9 +109,13 @@ class FakeEngine:
 @pytest.fixture
 def recorded(monkeypatch):
     import service
+    import tray
     import wfp
 
     events, states = [], []
+    # 不能碰真的：会删掉本机的开机启动、关掉正在用的托盘图标
+    monkeypatch.setattr(tray, "set_autostart", lambda command: events.append(f"autostart {command}"))
+    monkeypatch.setattr(tray, "close_running", lambda: events.append("close tray"))
     monkeypatch.setattr(gate, "_run", lambda args: events.append(" ".join(args[1:2] + args[-1:])) or
                         subprocess.CompletedProcess(args, 0, "", ""))
     monkeypatch.setattr(wfp, "Engine", lambda: FakeEngine(events))
@@ -145,6 +149,40 @@ def test_pause_and_resume_need_admin_and_resume_does_not_copy(monkeypatch):
     monkeypatch.setattr(gate, "pause", lambda: calls.append(("pause",)) or 0)
     assert gate.main(["pause"]) == 0 and gate.main(["resume"]) == 0
     assert calls == [("pause",), ("install", False)]
+
+
+def test_tray_is_installed_with_the_gate():
+    assert "tray.py" in [name for _, name in gate.copy_plan(Path(gate.__file__).parent)]
+
+
+@pytest.mark.parametrize(("command", "code", "restarted"), [
+    ("install", 0, True), ("resume", 0, True), ("install", 1223, False), ("pause", 0, False), ("uninstall", 0, False),
+])
+def test_tray_restarts_as_normal_user_after_install_or_resume(monkeypatch, command, code, restarted):
+    import wfp
+
+    calls = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(wfp, "is_admin", lambda: False)
+    monkeypatch.setattr(gate, "_relaunch_elevated", lambda c: code)
+    monkeypatch.setattr(gate, "_restart_tray", lambda: calls.append("tray"))
+    assert gate.main([command]) == code
+    assert calls == (["tray"] if restarted else [])
+
+
+def test_tray_refuses_to_run_as_admin(monkeypatch, capsys):
+    import wfp
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(wfp, "is_admin", lambda: True)
+    assert gate.main(["tray"]) == 2
+    assert "普通" in capsys.readouterr().out
+
+
+def test_uninstall_removes_tray_autostart_and_closes_it(recorded):
+    events, _ = recorded
+    gate.uninstall()
+    assert "autostart None" in events and "close tray" in events
 
 
 def test_block_all_counts_programs_not_path_spellings():

@@ -7,6 +7,7 @@
   resume     申请管理员权限，恢复闸门（同 install，但不重新复制文件）
   uninstall  申请管理员权限，删掉全部过滤器、计划任务和文件，Claude 恢复原样
   run        后台程序本身，由计划任务调用
+  tray       托盘图标（install 后登录时自动启动），一眼看出闸门放行还是断网
 设计见 docs/gate-design.md。
 """
 from __future__ import annotations
@@ -32,7 +33,8 @@ INSTALL_DIR = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "claud
 STATE_DIR = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "claude-antiban-gate"
 STATE_FILE = STATE_DIR / "state.json"
 TASK_NAME = "claude-antiban-gate"
-GATE_MODULES = ("verdict.py", "clash_api.py", "claude_paths.py", "wfp.py", "watcher.py", "service.py", "gate.py")
+GATE_MODULES = ("verdict.py", "clash_api.py", "claude_paths.py", "wfp.py", "watcher.py", "service.py", "gate.py",
+                "tray.py")
 SHARED_MODULES = ("netchecks.py", "findings.py")
 STALE_AFTER = 10
 START_WAIT = 30
@@ -176,9 +178,29 @@ def install(copy: bool = True) -> int:
     if created.returncode:
         print(f"计划任务没建成：{created.stderr.strip() or created.stdout.strip()}")
         return 1
+    _enable_tray_autostart(pythonw)
     started = time.time()
     _run(["schtasks", "/Run", "/TN", TASK_NAME])
     return _wait_first_state(started)
+
+
+def _enable_tray_autostart(pythonw: str) -> None:
+    import tray
+
+    try:
+        tray.set_autostart(tray.autostart_command(pythonw, INSTALL_DIR / "gate.py"))
+    except OSError as exc:
+        print(f"托盘图标没设成开机启动（闸门本身不受影响）：{exc}")
+
+
+def _restart_tray() -> None:
+    """装好或恢复后，以普通权限重新打开托盘图标（管理员身份打开的话，任务栏发来的点击会被 Windows 挡掉）。"""
+    import tray
+
+    script = INSTALL_DIR / "gate.py"
+    if script.exists():
+        tray.close_running()
+        tray.start(str(Path(sys.executable).with_name("pythonw.exe")), script)
 
 
 def settled(state: dict | None, started: float) -> bool:
@@ -236,9 +258,16 @@ def pause() -> int:
 
 
 def uninstall() -> int:
+    import tray
+
     _stop_task()
     _run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"])
     _clear_filters_after_watcher_exits()
+    try:
+        tray.set_autostart(None)
+    except OSError as exc:
+        print(f"托盘图标的开机启动没删掉：{exc}")
+    tray.close_running()
     for folder in (INSTALL_DIR, STATE_DIR):
         shutil.rmtree(folder, ignore_errors=True)
     print("网络闸门已卸载：过滤器、计划任务和文件都删了，Claude 恢复原样。")
@@ -255,7 +284,7 @@ def status() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="claude-antiban 网络闸门（Windows）")
-    parser.add_argument("command", choices=("install", "status", "pause", "resume", "uninstall", "run"))
+    parser.add_argument("command", choices=("install", "status", "pause", "resume", "uninstall", "run", "tray"))
     parser.add_argument("--output", help=argparse.SUPPRESS)
     parser.add_argument("--user", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -274,8 +303,18 @@ def main(argv: list[str] | None = None) -> int:
         return service.main()
     import wfp
 
+    if args.command == "tray":
+        if wfp.is_admin():
+            print("托盘图标要在普通（非管理员）窗口里运行，否则任务栏发来的点击会被 Windows 挡掉。")
+            return 2
+        import tray
+
+        return tray.run()
     if not wfp.is_admin():
-        return _relaunch_elevated(args.command)
+        code = _relaunch_elevated(args.command)
+        if code == 0 and args.command in ("install", "resume"):
+            _restart_tray()
+        return code
     if args.user and args.user.lower() != current_user().lower():
         print(f"弹出的管理员窗口用的是另一个账户（{current_user()}），闸门要装在 {args.user} 上。"
               "请用管理员账户登录 Windows 后再装。")
