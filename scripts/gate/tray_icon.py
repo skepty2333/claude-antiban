@@ -92,18 +92,19 @@ def _sample(level: str, poly: list, rim: float, x: float, y: float) -> tuple[int
 def render(size: int, level: str) -> list[list[tuple[int, int, int, int]]]:
     """画出图标，返回从上到下的 RGBA 像素行（非预乘 alpha）。"""
     poly, rim = shield(), 0.9 / size
+    samples = SAMPLES if size <= 32 else 2  # 大图标（状态面板里的）像素多，2×2 采样就够平滑
     rows = []
     for py in range(size):
         row = []
         for px in range(size):
-            hits = [c for sy in range(SAMPLES) for sx in range(SAMPLES)
-                    if (c := _sample(level, poly, rim, (px + (sx + 0.5) / SAMPLES) / size,
-                                     (py + (sy + 0.5) / SAMPLES) / size)) is not None]
+            hits = [c for sy in range(samples) for sx in range(samples)
+                    if (c := _sample(level, poly, rim, (px + (sx + 0.5) / samples) / size,
+                                     (py + (sy + 0.5) / samples) / size)) is not None]
             if not hits:
                 row.append((0, 0, 0, 0))
                 continue
             red, green, blue = (round(sum(c[i] for c in hits) / len(hits)) for i in range(3))
-            row.append((red, green, blue, round(255 * len(hits) / SAMPLES ** 2)))
+            row.append((red, green, blue, round(255 * len(hits) / samples ** 2)))
         rows.append(row)
     return rows
 

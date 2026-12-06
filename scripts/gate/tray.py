@@ -10,6 +10,7 @@ import ctypes
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import gate
+import tray_flyout
 import tray_icon
+import winapi as w
 from watcher import PENDING
 
 TIP_MAX = 127  # NOTIFYICONDATAW.szTip 是 128 个字符，含结尾的 0
@@ -46,8 +49,14 @@ HINTS = {
 @dataclass(frozen=True)
 class View:
     level: str  # ok | pending | cut | down | paused
-    tip: str
-    detail: str
+    tip: str  # 悬停提示
+    title: str  # 已放行 / 已阻断 …
+    lines: tuple[str, ...]  # 状态行，和 gate.py status 一样
+    hint: str  # 说明
+
+    @property
+    def detail(self) -> str:
+        return "\n".join(self.lines) + f"\n\n{self.hint}"
 
 
 def _level(state: dict | None, now: float) -> str:
@@ -63,6 +72,10 @@ def _level(state: dict | None, now: float) -> str:
     return "pending" if reasons and str(reasons[0]).startswith(PENDING) else "cut"
 
 
+FLAG = re.compile("[\U0001F1E6-\U0001F1FF]+\\s*")  # 国旗表情（两个地区指示符）
+TITLES = {"ok": "已放行", "pending": "正在确认", "cut": "已阻断", "down": "未运行", "paused": "已暂停"}
+
+
 def _tip(level: str, state: dict) -> str:
     reasons = state.get("reasons") or []
     second = {
@@ -72,16 +85,32 @@ def _tip(level: str, state: dict) -> str:
         "down": "后台程序未运行，网络连接已阻断",
         "paused": "不限制 Claude 的网络连接",
     }[level]
-    title = {"ok": "已放行", "pending": "正在确认", "cut": "已阻断", "down": "未运行", "paused": "已暂停"}[level]
-    text = f"Claude 网络闸门：{title}\n{second}"
+    text = f"Claude 网络闸门：{TITLES[level]}\n{second}"
     return text if len(text) <= TIP_MAX else text[:TIP_MAX - 1] + "…"
+
+
+def program_label(path: str) -> str:
+    """面板里显示的程序名称，代替很长的路径；认不出的保留原路径。完整路径见 gate.py status。"""
+    parts = path.replace("/", "\\").split("\\")
+    lower = [part.lower() for part in parts]
+    for i, part in enumerate(lower[1:], start=1):
+        if lower[i - 1] == "windowsapps" and part.startswith("claude_"):
+            return f"Claude 桌面端 {parts[i].split('_')[1]}"
+        if lower[i - 1] == "claude" and part == "claude-code" and i + 1 < len(parts):
+            return f"桌面端内置 Claude Code {parts[i + 1]}"
+    if lower[-3:] == [".local", "bin", "claude.exe"]:
+        return "Claude Code 命令行"
+    return path
 
 
 def view(state: dict | None, now: float) -> View:
     level = _level(state, now)
-    lines = gate.status_lines(state, True, now, None)
-    detail = "\n".join(lines) + f"\n\n{HINTS[level]}"
-    return View(level, _tip(level, state or {}), detail)
+    paths = (state or {}).get("paths") or []
+    lines = [FLAG.sub("", line)  # GDI 画不出彩色的国旗表情，会显示成两个字母
+             for line in gate.status_lines({**state, "paths": []} if state else None, True, now, None)]
+    if paths:
+        lines += ["受管程序："] + [f"  {label}" for label in sorted(dict.fromkeys(map(program_label, paths)))]
+    return View(level, _tip(level, state or {}), TITLES[level], tuple(lines), HINTS[level])
 
 
 def toggle_command(level: str) -> str:
@@ -113,85 +142,17 @@ def set_autostart(command: str | None) -> None:
 
 # ---------------------------------------------------------------- Win32
 
-LRESULT = ctypes.c_ssize_t
-WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
-WM_DESTROY, WM_CLOSE, WM_NULL, WM_TIMER = 0x0002, 0x0010, 0x0000, 0x0113
-WM_LBUTTONUP, WM_RBUTTONUP, WM_CALLBACK = 0x0202, 0x0205, 0x8001
-NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
-NIF_MESSAGE, NIF_ICON, NIF_TIP = 1, 2, 4
-MF_STRING, MF_SEPARATOR = 0x0, 0x800
-TPM_RIGHTBUTTON, TPM_NONOTIFY, TPM_RETURNCMD = 0x2, 0x80, 0x100
-MB_ICONINFORMATION, MB_SETFOREGROUND, MB_TOPMOST = 0x40, 0x10000, 0x40000
-SM_CXSMICON = 49
+WM_CALLBACK = 0x8001  # 托盘图标的回调消息（WM_APP + 1）
 MENU_DETAIL, MENU_LOG, MENU_TOGGLE, MENU_QUIT = 1, 2, 3, 4
 DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP, CREATE_NEW_CONSOLE = 0x8, 0x200, 0x10
 
 
-class WNDCLASSEXW(ctypes.Structure):
-    _fields_ = [("cbSize", wt.UINT), ("style", wt.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
-                ("cbWndExtra", ctypes.c_int), ("hInstance", wt.HINSTANCE), ("hIcon", wt.HICON),
-                ("hCursor", wt.HANDLE), ("hbrBackground", wt.HANDLE), ("lpszMenuName", wt.LPCWSTR),
-                ("lpszClassName", wt.LPCWSTR), ("hIconSm", wt.HICON)]
-
-
-class GUID(ctypes.Structure):
-    _fields_ = [("Data1", wt.DWORD), ("Data2", wt.WORD), ("Data3", wt.WORD), ("Data4", ctypes.c_ubyte * 8)]
-
-
-class NOTIFYICONDATAW(ctypes.Structure):
-    _fields_ = [("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uID", wt.UINT), ("uFlags", wt.UINT),
-                ("uCallbackMessage", wt.UINT), ("hIcon", wt.HICON), ("szTip", wt.WCHAR * 128),
-                ("dwState", wt.DWORD), ("dwStateMask", wt.DWORD), ("szInfo", wt.WCHAR * 256),
-                ("uVersion", wt.UINT), ("szInfoTitle", wt.WCHAR * 64), ("dwInfoFlags", wt.DWORD),
-                ("guidItem", GUID), ("hBalloonIcon", wt.HICON)]
-
-
-def _user32() -> ctypes.WinDLL:
-    u = ctypes.WinDLL("user32", use_last_error=True)
-    u.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
-    u.DefWindowProcW.restype = LRESULT
-    u.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
-    u.RegisterClassExW.restype = wt.ATOM
-    u.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
-                                  ctypes.c_int, ctypes.c_int, wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
-    u.CreateWindowExW.restype = wt.HWND
-    u.CreateIconFromResourceEx.argtypes = [ctypes.c_char_p, wt.DWORD, wt.BOOL, wt.DWORD, ctypes.c_int,
-                                           ctypes.c_int, wt.UINT]
-    u.CreateIconFromResourceEx.restype = wt.HICON
-    u.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, wt.LPVOID]
-    u.SetTimer.restype = ctypes.c_size_t
-    u.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
-    u.CreatePopupMenu.restype = wt.HMENU
-    u.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
-    u.TrackPopupMenu.argtypes = [wt.HMENU, wt.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HWND, wt.LPVOID]
-    u.DestroyMenu.argtypes = [wt.HMENU]
-    u.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
-    u.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
-    u.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
-    u.FindWindowW.restype = wt.HWND
-    u.RegisterWindowMessageW.argtypes = [wt.LPCWSTR]
-    u.RegisterWindowMessageW.restype = wt.UINT
-    for name in ("DestroyWindow", "SetForegroundWindow"):
-        getattr(u, name).argtypes = [wt.HWND]
-    u.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
-    u.TranslateMessage.argtypes = u.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
-    u.PostQuitMessage.argtypes = u.GetSystemMetrics.argtypes = [ctypes.c_int]
-    return u
-
-
-def _shell32() -> ctypes.WinDLL:
-    s = ctypes.WinDLL("shell32", use_last_error=True)
-    s.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
-    s.Shell_NotifyIconW.restype = wt.BOOL
-    return s
-
-
 def close_running() -> bool:
     """让正在运行的托盘图标退出（重装、卸载时用）；管理员进程也能发给普通进程。"""
-    user32 = _user32()
+    user32 = w.user32()
     hwnd = user32.FindWindowW(CLASS_NAME, None)
     if hwnd:
-        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        user32.PostMessageW(hwnd, w.WM_CLOSE, 0, 0)
     return bool(hwnd)
 
 
@@ -202,23 +163,19 @@ def start(pythonw: str, script: Path) -> None:
 
 class Tray:
     def __init__(self) -> None:
-        self.user32, self.shell32 = _user32(), _shell32()
+        self.user32, self.shell32 = w.user32(), w.shell32()
         self.user32.SetProcessDPIAware()
-        self.size = self.user32.GetSystemMetrics(SM_CXSMICON) or 16
+        self.size = self.user32.GetSystemMetrics(w.SM_CXSMICON) or 16
         self.icons: dict[str, int] = {}
-        self.view = View("", "", "")
+        self.view = View("", "", "", (), "")
+        self.flyout = tray_flyout.Flyout()
         self.added = False
         # 建窗口时就会回调 _wndproc，它用到的东西都要先准备好
         self.taskbar_created = self.user32.RegisterWindowMessageW("TaskbarCreated")
-        self._proc = WNDPROC(self._wndproc)  # 留住引用，免得回调被回收
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
-        kernel32.GetModuleHandleW.restype = wt.HMODULE  # 不写的话 64 位句柄会被截成 32 位
-        instance = kernel32.GetModuleHandleW(None)
-        wc = WNDCLASSEXW(cbSize=ctypes.sizeof(WNDCLASSEXW), lpfnWndProc=self._proc, hInstance=instance,
-                         lpszClassName=CLASS_NAME)
-        self.user32.RegisterClassExW(ctypes.byref(wc))
-        self.hwnd = self.user32.CreateWindowExW(0, CLASS_NAME, CLASS_NAME, 0, 0, 0, 0, 0, None, None, instance, None)
+        self._proc = w.WNDPROC(self._wndproc)  # 留住引用，免得回调被回收
+        w.register_class(CLASS_NAME, self._proc)
+        self.hwnd = self.user32.CreateWindowExW(0, CLASS_NAME, CLASS_NAME, 0, 0, 0, 0, 0, None, None,
+                                                w.module_handle(), None)
         if not self.hwnd:
             raise OSError(f"托盘图标的窗口没建成：{ctypes.get_last_error()}")
 
@@ -230,9 +187,9 @@ class Tray:
         return self.icons[level]
 
     def _notify(self, message: int) -> bool:
-        nid = NOTIFYICONDATAW(cbSize=ctypes.sizeof(NOTIFYICONDATAW), hWnd=self.hwnd, uID=1,
-                              uFlags=NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage=WM_CALLBACK)
-        if message != NIM_DELETE:
+        nid = w.NOTIFYICONDATAW(cbSize=ctypes.sizeof(w.NOTIFYICONDATAW), hWnd=self.hwnd, uID=1,
+                                uFlags=w.NIF_MESSAGE | w.NIF_ICON | w.NIF_TIP, uCallbackMessage=WM_CALLBACK)
+        if message != w.NIM_DELETE:
             nid.hIcon, nid.szTip = self._icon(self.view.level), self.view.tip
         return bool(self.shell32.Shell_NotifyIconW(message, ctypes.byref(nid)))
 
@@ -246,29 +203,29 @@ class Tray:
                 logging.getLogger("tray").info("图标：%s", current.tip.replace("\n", " / "))
             self.view = current
             # 登录时任务栏可能还没起来，加不上就下一秒再试
-            was_added, self.added = self.added, self._notify(NIM_MODIFY if self.added else NIM_ADD)
+            was_added, self.added = self.added, self._notify(w.NIM_MODIFY if self.added else w.NIM_ADD)
             if self.added and not was_added:
                 logging.getLogger("tray").info("图标已加到任务栏")
+            self.flyout.update(current)
 
     def _menu(self) -> None:
         menu = self.user32.CreatePopupMenu()
         toggle = "恢复闸门…" if toggle_command(self.view.level) == "resume" else "暂停闸门…"
         for item, text in ((MENU_DETAIL, "查看详情"), (MENU_LOG, "打开日志"), (0, None),
                            (MENU_TOGGLE, toggle), (0, None), (MENU_QUIT, "隐藏图标（下次登录时重新显示）")):
-            self.user32.AppendMenuW(menu, MF_SEPARATOR if text is None else MF_STRING, item, text)
+            self.user32.AppendMenuW(menu, w.MF_SEPARATOR if text is None else w.MF_STRING, item, text)
         point = wt.POINT()
         self.user32.GetCursorPos(ctypes.byref(point))
         self.user32.SetForegroundWindow(self.hwnd)  # 不这样做，点菜单外面时菜单不会消失
-        choice = self.user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        choice = self.user32.TrackPopupMenu(menu, w.TPM_RIGHTBUTTON | w.TPM_RETURNCMD | w.TPM_NONOTIFY,
                                             point.x, point.y, 0, self.hwnd, None)
-        self.user32.PostMessageW(self.hwnd, WM_NULL, 0, 0)
+        self.user32.PostMessageW(self.hwnd, w.WM_NULL, 0, 0)
         self.user32.DestroyMenu(menu)
         self._choose(choice)
 
     def _choose(self, choice: int) -> None:
         if choice == MENU_DETAIL:
-            self.user32.MessageBoxW(self.hwnd, self.view.detail, "Claude 网络闸门",
-                                    MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST)
+            self.flyout.show(self.view)
         elif choice == MENU_LOG:
             subprocess.Popen(["notepad.exe", str(LOG_FILE)])
         elif choice == MENU_TOGGLE:
@@ -280,18 +237,19 @@ class Tray:
 
     def _handle(self, message: int, lparam: int) -> bool:
         """处理自己关心的消息；返回 False 交给 DefWindowProc。"""
-        if message == WM_TIMER:
+        if message == w.WM_TIMER:
             self.refresh()
         elif message == WM_CALLBACK:
-            if lparam == WM_LBUTTONUP:
-                self._choose(MENU_DETAIL)
-            elif lparam == WM_RBUTTONUP:
+            if lparam == w.WM_LBUTTONUP:
+                self.flyout.toggle(self.view)
+            elif lparam == w.WM_RBUTTONUP:
                 self._menu()
         elif message == self.taskbar_created:  # 资源管理器重启后要重新加图标
             self.added = False
             self.refresh()
-        elif message == WM_DESTROY:
-            self._notify(NIM_DELETE)
+        elif message == w.WM_DESTROY:
+            self.flyout.close()
+            self._notify(w.NIM_DELETE)
             self.user32.PostQuitMessage(0)
         else:
             return False

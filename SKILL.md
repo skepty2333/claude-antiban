@@ -159,7 +159,7 @@ macOS 没有这个脚本：请用户在「字体册」里找到这些字体，�
    - 暂停（确定网络没问题、闸门却一直断网时用；重启后仍是暂停）：把 `status` 换成 `pause`；恢复换成 `resume`
    - 卸载：`python "C:\Program Files\claude-antiban-gate\gate.py" uninstall`
 
-   再告诉他任务栏右下角会多一个小盾牌（`install` 写进 HKCU 的 Run 键 `claude-antiban-gate-tray`，登录时以普通权限启动，`uninstall` 会删掉）：绿 ✓ = 闸门放行，Claude 连不上就不是闸门的事；黄 ⋯ = 正在确认出口国家；红 ✕ = 闸门断了 Claude 的网，悬停看原因；红 ! = 后台程序没在运行；灰 ‖ = 已暂停。左键看详情，右键暂停/恢复、打开日志。可能收在「^」里，让他拖到外面。
+   再告诉他任务栏右下角会多一个小盾牌（`install` 写进 HKCU 的 Run 键 `claude-antiban-gate-tray`，登录时以普通权限启动，`uninstall` 会删掉）：绿 ✓ = 闸门放行，Claude 连不上就不是闸门的事；黄 ⋯ = 正在确认出口国家；红 ✕ = 闸门断了 Claude 的网，悬停看原因；红 ! = 后台程序没在运行；灰 ‖ = 已暂停。左键弹出状态面板（右上角 ✕、Esc 或点别处关闭），右键暂停/恢复、打开日志。可能收在「^」里，让他拖到外面。
 
    用户想要点一下就能暂停的，在他指定的文件夹里建两个快捷方式，目标是 `cmd.exe`，参数 `/c ""<python.exe>" "C:\Program Files\claude-antiban-gate\gate.py" pause & pause"`（恢复的把 `pause` 换成 `resume`，结尾的 `& pause` 留着，让窗口停住给他看结果）。`<python.exe>` 用装闸门时的那个 Python。
 3. 用户同意后，提醒会弹管理员确认窗口，再运行 `python <skill>/scripts/gate/gate.py install`（它自己申请管理员权限）。输出里应有"已放行"。显示"已阻断"的，按原因修：多半是规则没加载（`clash_verge.py apply`）或者组选了 DIRECT（请用户在 Clash 里改）。
